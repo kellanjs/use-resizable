@@ -7,6 +7,7 @@ import {
   act,
   useEffect,
   useLayoutEffect,
+  useState,
 } from "react";
 import {
   afterEach,
@@ -860,6 +861,53 @@ describe("useResizableLayout elements coming and going", () => {
     rerender(<Flaky showPreview />);
     await report({ files: 500, editor: 500, preview: 500 });
     expect(latest.getChild("preview")?.size).toBe(450);
+  });
+
+  it("brings a removed child back as it was, or as new after reset(id)", async () => {
+    const { rerender } = await setup();
+    const removeAndAddFiles = (forget: boolean) => {
+      rerender(<Group layout={row(editor, preview)} />);
+      if (forget) act(() => latest.reset("files"));
+      expect("files" in latest.getSnapshot().children).toBe(!forget);
+      rerender(<Group />);
+      return latest.getChild("files");
+    };
+    act(() => latest.setSize("files", 300));
+    expect(removeAndAddFiles(false)?.size).toBe(300);
+    // Once the removal has reached the layout, reset(id) forgets it.
+    expect(removeAndAddFiles(true)?.size).toBe(240);
+    // Its stop too.
+    act(() => latest.setStop("files", "closed"));
+    expect(removeAndAddFiles(false)?.stop).toBe("closed");
+    expect(removeAndAddFiles(true)?.stop).toBe("open");
+  });
+
+  it("resets a child still there, in the handler that removes it", async () => {
+    let setShown!: (shown: boolean) => void;
+    function Host() {
+      const [shown, show] = useState(true);
+      useLayoutEffect(() => {
+        setShown = show;
+      }, [show]);
+      return (
+        <Group
+          layout={shown ? row(files, editor, preview) : row(editor, preview)}
+        />
+      );
+    }
+    render(<Host />);
+    await report({ files: 400, editor: 400, preview: 400 });
+    act(() => latest.setSize("files", 300));
+    // As a click handler would: the removal is queued, so `files` is still
+    // there when it's reset, and is then removed and remembered as usual.
+    act(() => {
+      setShown(false);
+      latest.reset("files");
+    });
+    expect(latest.getChild("files")).toBeUndefined();
+    expect("files" in latest.getSnapshot().children).toBe(true);
+    act(() => setShown(true));
+    expect(latest.getChild("files")?.size).toBe(240);
   });
 
   it("has a view of a child on the render that adds it", async () => {
@@ -2434,6 +2482,48 @@ describe("useResizableLayout's options changing", () => {
     rerender(<Pane stops={{ closed: 0, rail: 56, open: { min: 200 } }} />);
     expect(answers[0]).toBe(false);
     expect(answers.at(-1)).toBe(true);
+  });
+
+  it("answers in an effect as of its render, where the controller answers as of now", async () => {
+    const answers: [boolean, boolean][] = [];
+    function Panes({ capped }: { capped: boolean }) {
+      const layout = useResizableLayout({
+        idPrefix: "q",
+        elastic: false,
+        layout: {
+          id: "root",
+          direction: "row",
+          children: [
+            { id: "a", stops: { gone: 0, open: { min: 100 } } },
+            { id: "b", maxSize: capped ? 400 : undefined },
+          ],
+        },
+      });
+      useEffect(() => {
+        answers.push([
+          layout.canSetStop("a", "gone"),
+          layout.controller.canSetStop("a", "gone"),
+        ]);
+      });
+      return (
+        <div {...layout.getGroupProps("root")}>
+          <div data-testid="a" {...layout.getElementProps("a")} />
+          <div data-testid="b" {...layout.getElementProps("b")} />
+        </div>
+      );
+    }
+    const { rerender } = render(<Panes capped />);
+    await act(async () => {
+      observer.resize(screen.getByTestId("a"), { width: 300, height: 300 });
+      observer.resize(screen.getByTestId("b"), { width: 300, height: 300 });
+    });
+    // Capped, b can't take the row, so a can't go.
+    expect(answers.at(-1)).toEqual([false, false]);
+    answers.length = 0;
+    rerender(<Panes capped={false} />);
+    // The render that lifts the cap still has it; the controller doesn't.
+    expect(answers[0]).toEqual([false, true]);
+    expect(answers.at(-1)).toEqual([true, true]);
   });
 
   it("keeps a point's CSS units before it's measured", () => {

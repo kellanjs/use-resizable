@@ -51,6 +51,7 @@ The examples style with Tailwind classes; any CSS works the same way.
   - [5. Overflow and `refuseOverflow`](#5-overflow-and-refuseoverflow)
   - [6. What a call protects, and what a drag keeps](#6-what-a-call-protects-and-what-a-drag-keeps)
   - [7. `%` limits in nested groups](#7--limits-in-nested-groups)
+  - [Several calls as one: `change`](#several-calls-as-one-change)
   - [Questions](#questions)
 - [Content while it resizes](#content-while-it-resizes)
   - [Cover and slide](#cover-and-slide)
@@ -80,6 +81,7 @@ The examples style with Tailwind classes; any CSS works the same way.
   - [Floating window](#floating-window)
   - [Image in a document](#image-in-a-document)
   - [Workspace of panes](#workspace-of-panes)
+  - [Replacing a pane](#replacing-a-pane)
   - [Double-click to reset](#double-click-to-reset)
   - [Driven by code](#driven-by-code)
   - [Keeping what stepped down](#keeping-what-stepped-down)
@@ -95,6 +97,7 @@ The examples style with Tailwind classes; any CSS works the same way.
   - [Options both hooks share](#options-both-hooks-share)
   - [What `useResizable` returns](#what-useresizable-returns)
   - [What `useResizableLayout` returns](#what-useresizablelayout-returns)
+  - [Reads are of the render](#reads-are-of-the-render)
   - [Props](#props)
   - [CSS variables](#css-variables)
   - [Remotes](#remotes)
@@ -825,13 +828,36 @@ up](#what-lights-up)).
   make room, growing from 0 as they do; those that keep their size (`keepSize`)
   only once nothing else can. One coming back gets the size it had, the same
   way. If several join at once and don't all fit, they share what's short in
-  proportion to their sizes.
-- **Removing** a child: the others take its space, at once. Its size is
-  remembered, so it comes back the size it was.
+  proportion to their sizes. Growing from 0 is a change within its stop, so its
+  content reflows as it grows; to slide one in laid out whole, add it at a
+  point at 0 and open it (see [Replacing a pane](#replacing-a-pane)).
+- **Removing** a child: the others take its space, at once. The stop chosen
+  for it and its sizes are remembered, so it comes back as it was, fitted to
+  the space the group has then: one removed while open comes back open, as
+  long as there's room for it. To have it come back as new, call `reset(id)`
+  once it's removed (see below).
 - **Reordering**: sizes travel with the children.
 
 Keep ids stable. They identify children across renders, reorders and saved
 layouts. [Workspace of panes](#workspace-of-panes) is the complete recipe.
+
+**Forgetting a removed child.** `reset(id)` with the id of a child that's no
+longer in the options forgets the stop and sizes it remembers (its entry in the
+snapshot), so if it's added again, it starts at its defaults. (Its
+`previousStop` is kept.) The removal must have reached the layout first: that
+happens just after the render that removes it, so call it from an effect of that
+render, or later. Called before (in the event handler that removes the child,
+say), the child is still there, and `reset(id)` asks to reset it in place
+instead.
+
+```tsx
+// `removed`: state set where children are removed, so it changes only then.
+// `reset` is the same function every render; the hook's object isn't.
+const { reset } = layout;
+useEffect(() => {
+  for (const id of removed) reset(id);
+}, [removed, reset]);
+```
 
 ### Groups in groups
 
@@ -1365,8 +1391,8 @@ doesn't count: a child's `%` is of its group's space, so it can never reach it.
 One in pixels does, even if it's wider than the space now: the space can grow
 past it.) The library keeps one:
 
-- `setStop`, `toggle`, `setStops`, `change` or `setSize` that would leave none (shrinking
-  the last open pane to a strip, say) does nothing, with a warning in
+- `setStop`, `toggle`, `setStops`, `change` or `setSize` that would leave none
+  (shrinking the last open pane to a strip, say) does nothing, with a warning in
   development. Drags and keys can't get there either. To disable a control that
   would be refused, ask first: `canSetStop(id, stop)`, `canToggle(id, stop)` and
   `canSetStops(stops)` say whether the call would change anything.
@@ -1668,8 +1694,8 @@ layout: {
 },
 ```
 
-Then a `setStop`, `toggle`, `setStops`, `change`, `setSize` or `reset(id)` that would
-leave its children further past its space than they are does nothing, and
+Then a `setStop`, `toggle`, `setStops`, `change`, `setSize` or `reset(id)` that
+would leave its children further past its space than they are does nothing, and
 `canSetStop`, `canToggle` and `canSetStops` say so beforehand, so a button can
 be disabled, or the app can say there's no room. So does a call that would show
 the child it asks for stepped down. A call that makes it no worse goes ahead, so
@@ -1681,8 +1707,8 @@ its minimum anyway.
 ### 6. What a call protects, and what a drag keeps
 
 **A call's child steps down last.** The child a call last changed (`setStop`,
-`toggle`, `setSize`, `reset(id)`; with `setStops` or `change`, the last child it moved) is
-the **protected child**: it gives way last of all ([rule
+`toggle`, `setSize`, `reset(id)`; with `setStops` or `change`, the last child it
+moved) is the **protected child**: it gives way last of all ([rule
 2](#2-shrinking-who-gives-way)), and it steps down last, after every other
 child, `keepSize` ones included ([rule 4](#4-stepping-down-to-fit)), so what you
 just opened isn't taken back while anything else can make room. A call that
@@ -2471,6 +2497,27 @@ the way its release will animate:
 }
 ```
 
+**One layout inside another.** The variables are set on a layout's root group
+only, and everything inside inherits them, nested groups included. But a second
+layout (or a `useResizable` element) inside one of its children sets its own,
+which hide the outer one's from everything within it. For something in there
+that moves with the outer layout (a title bar that follows its sidebar, say),
+copy the outer variables to names of your own on the outer root group, where
+they hold its values, and read those:
+
+```css
+/* On the outer layout's root group. */
+.window {
+  --window-duration: var(--resizable-duration);
+  --window-easing: var(--resizable-easing);
+}
+
+/* Anywhere inside, the inner layout's included. */
+.title-bar {
+  transition: margin var(--window-duration) var(--window-easing);
+}
+```
+
 **The configured transition.** Beside them, `--resizable-transition-duration`
 and `--resizable-transition-easing` hold the transition as configured, which
 stays put through changes and at rest: the base `duration` and `easing`, or
@@ -2495,7 +2542,8 @@ class on it is overridden while it animates:
 
 Timing given to particular kinds of change (`changes`, below) isn't in them, so
 a kind with its own timing moves at its own pace while these keep the base one.
-For what must match one change exactly (a crossfade), use `--resizable-duration`.
+For what must match one change exactly (a crossfade), use
+`--resizable-duration`.
 
 **Transitions.** The default is 400ms of a strong ease-out,
 `cubic-bezier(0.22, 1, 0.36, 1)`: it starts at full speed, so an animation
@@ -3577,7 +3625,9 @@ export function Workspace() {
   };
 
   useEffect(() => {
+    // A drag doesn't count as animating, but removing a child would end it.
     if (closing.size === 0 || workspace.animating) return;
+    if (workspace.dragging.length > 0) return;
     // Those there once the changes played out (another close can begin
     // before one ends).
     const gone = [...closing].filter(
@@ -3673,6 +3723,175 @@ function PaneView({
   `toggle(id, "gone")`, which goes back to where it was before. To close the
   last pane too, give the row a `fill`, which takes the space when every pane is
   at 0.
+- **The panes closing are yours to keep.** The layout drops a child as soon as
+  it leaves the options, so the app keeps a closing pane in `panes` until it's
+  at 0, which also keeps its content mounted while it closes. One reopened
+  before it's removed (`toggle(id, "gone")`) stays: the effect removes only
+  those still at `gone`. It waits for a drag to end, too: `animating` is
+  `false` while dragging, and removing a child ends a drag under way. In [Replacing a pane](#replacing-a-pane), the app's own
+  state says which panes are leaving, and showing one again brings it back.
+
+### Replacing a pane
+
+A main pane with one beside it, which slides in, is replaced by another sliding
+in as it slides out, and slides out when closed. The app keeps the panes beside
+the main one, those leaving included, and the layout's children are derived
+from them.
+
+```tsx
+import { useResizableLayout } from "@kellanjs/use-resizable";
+import { Fragment, useEffect, useState } from "react";
+
+const DOCUMENTS = ["notes", "outline", "preview"];
+
+const BESIDE_STOPS = {
+  gone: { size: 0, onlyByName: true },
+  open: { min: 240 },
+} as const;
+
+interface Pane {
+  id: string;
+  leaving: boolean;
+}
+
+export function Reader() {
+  // The panes beside the main one: the one shown, and any on their way out.
+  const [panes, setPanes] = useState<Pane[]>([]);
+  const reader = useResizableLayout({
+    layout: {
+      id: "reader",
+      direction: "row",
+      children: [
+        { id: "main", minSize: 320 },
+        // Each added at 0, to slide in from there.
+        ...panes.map((pane) => ({
+          id: pane.id,
+          defaultStop: "gone",
+          stops: BESIDE_STOPS,
+        })),
+      ],
+    },
+  });
+
+  // Shows a document beside the main one (`null` for none). The one there
+  // leaves, and a new one comes in after it; one still leaving comes back
+  // where it is.
+  const show = (id: string | null) =>
+    setPanes((all) => {
+      const kept = all.map((pane) => ({ ...pane, leaving: pane.id !== id }));
+      return id === null || all.some((pane) => pane.id === id)
+        ? kept
+        : [...kept, { id, leaving: false }];
+    });
+
+  // After every render, once the row is measured and nothing's dragged: any
+  // pane not at its stop goes there, those leaving closing as the one shown
+  // opens, as one change. (So a drag or a key that pulls a pane leaving back
+  // open is undone.)
+  const { setStops, controller } = reader;
+  useEffect(() => {
+    const view = controller.getView();
+    if (view.children.main?.size == null || view.dragging.length > 0) return;
+    const stops = Object.fromEntries(
+      panes.map((pane) => [pane.id, pane.leaving ? "gone" : "open"]),
+    );
+    if (panes.some((pane) => view.children[pane.id]?.stop !== stops[pane.id])) {
+      setStops(stops);
+    }
+  });
+
+  // After every render: those leaving are removed once they're at 0, and
+  // nothing's animating or being dragged. Read through the controller: it
+  // has the change the effect above just made, which this render's
+  // `reader.animating` doesn't.
+  useEffect(() => {
+    const view = controller.getView();
+    if (view.animating || view.dragging.length > 0) return;
+    const gone = new Set(
+      panes
+        .filter(
+          (pane) => pane.leaving && view.children[pane.id]?.stop === "gone",
+        )
+        .map((pane) => pane.id),
+    );
+    if (gone.size === 0) return;
+    setPanes((all) =>
+      all.filter((pane) => !(pane.leaving && gone.has(pane.id))),
+    );
+  });
+
+  return (
+    <div {...reader.getGroupProps("reader")} className="h-screen">
+      {reader.childrenOf("reader").map((child) => (
+        <Fragment key={child.id}>
+          {child.previous && (
+            <div
+              {...reader.getSeparatorProps(child.previous, child.id)}
+              aria-label={`Resize ${child.previous}`}
+              className="separator"
+            />
+          )}
+          {child.id === "main" ? (
+            <main {...reader.getElementProps("main")}>
+              {DOCUMENTS.map((id) => (
+                <button key={id} onClick={() => show(id)}>
+                  Show {id}
+                </button>
+              ))}
+              <button onClick={() => show(null)}>Close</button>
+            </main>
+          ) : (
+            <section {...reader.getElementProps(child.id)} className="relative">
+              <div {...reader.getClipProps(child.id, { slide: true })}>
+                <div {...reader.getContentProps(child.id)}>
+                  <article>{child.id}</article>
+                </div>
+              </div>
+            </section>
+          )}
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+```
+
+- **Sliding in.** A child added in a range grows from 0 as the others make room,
+  a change within its stop, so its content reflows as it grows. Added at a point
+  at 0 (`defaultStop: "gone"`) and then opened, it changes from a point into a
+  range, so with `getClipProps(id, { slide: true })` it slides in laid out
+  whole. An effect of the render that adds it is soon enough to open it: the
+  layout has it by then, drawn at 0. Before the group is first measured, a
+  change of stop does nothing, so the effect waits for that (`main` has a
+  size).
+- **A pane alone.** A group's children always fill it (see [rule
+  1](#1-empty-space-one-child-takes-whats-left)), so a pane added at 0 with
+  nothing else to take the space opens at once instead, without sliding. Here
+  `main` takes it; with no such sibling, add one that's a fill
+  (`{ id: "spare", fill: "last" }`, rendered like any element), which holds the
+  space while the pane is at 0.
+- **Replacing is one change of stops**: `setStops` closes the pane leaving as
+  it opens the new one, as one change, with one transition. Adding the new
+  pane at 0 before it is a change of its own (`children`), though nothing
+  moves. Like any change, each is reported to `onChange` and saved if it
+  changed the snapshot (adding a pane new to the layout does). To open the new
+  one at a size of its own, use `change` with its stop and size (see [Several
+  calls as one](#several-calls-as-one-change)).
+- **Where each pane sits is yours.** Here a new pane comes in after the one
+  leaving, so that one slides out where it was. To have the motion run the
+  other way (going back through a history, say), put the new pane before it.
+- **Leaving** is as in [Workspace of panes](#workspace-of-panes): to 0, then
+  removed once nothing's moving. A drag counts: `animating` is `false` while a
+  separator is dragged, and changing the children ends the drag, so the effect
+  waits for `dragging` to be empty too. Since the app keeps the panes leaving, it
+  decides what brings one back (here, showing it again); the layout only sees
+  its stop change. A drag or a key that pulls one back open doesn't: the first
+  effect closes it again (after a drag, once it's released).
+- **Both reads go through `controller`** in the second effect. Mixing them is
+  the trap: this render's `reader.animating` is from before the change the
+  first effect made, while the controller already has the pane at `gone`, so it
+  would be removed at once, before it had moved (see [Reads are of the
+  render](#reads-are-of-the-render)).
 
 ### Double-click to reset
 
@@ -4279,7 +4498,9 @@ default `true`).
 | `restore(snapshot)`              | Shows a snapshot at once, without animating, calling `onChange` or saving.                        |
 
 Every getter's `options` takes `{ style }`, merged over the library's styles
-([Your own styles](#your-own-styles-and-refs)).
+([Your own styles](#your-own-styles-and-refs)). The fields are as of the render
+that returned them; the actions act on the resizable as it is when called (see
+[Reads are of the render](#reads-are-of-the-render)).
 
 ### What `useResizableLayout` returns
 
@@ -4320,6 +4541,44 @@ smaller than `size`.
 | `reset(id?)`                                 | `void`                              | Back to the defaults; with a child's id, just that child, its siblings making room.                                                                     |
 | `getSnapshot()`                              | `LayoutSnapshot`                    | The saveable state.                                                                                                                                     |
 | `restore(snapshot)`                          | `void`                              | Shows a snapshot at once, without animating, calling `onChange` or saving.                                                                              |
+
+### Reads are of the render
+
+What either hook returns describes the layout (or element) as of the render
+that returned it: its fields (`animating`, `elements`, `width`, …) and its reads
+(`getChild`, `childrenOf`, `canSetStop`, `canToggle`, `canSetStops`). So one
+render gives one answer throughout, and what's drawn agrees with the controls
+beside it (`disabled={!canToggle(…)}`). The actions (`setStop`, `change`,
+`setSize`, `reset`, …) are the controller's, and act on it as it is when
+called.
+
+In an effect, the layout may have moved on since the render. Options changed in
+that render reach the controller in the hook's own layout effect, before your
+`useEffect`s run, and an earlier effect, or a call in this one, may have made a
+change. There, read through
+`controller`, which reads the layout as it is now, as a remote does:
+
+```tsx
+useEffect(() => {
+  // The options this render gave (a cap lifted, a child added) apply here,
+  // where `layout.canSetStop` still answers as they were before.
+  if (layout.controller.canSetStop("preview", "gone")) {
+    layout.setStop("preview", "gone");
+  }
+  const { animating, children } = layout.controller.getView();
+  // … `animating` and `children` include the change just made.
+}, [layout]);
+```
+
+Don't mix the two in one decision: a stop read from the controller with
+`animating` from the render (or the other way round) describes a layout that
+never was. [Replacing a pane](#replacing-a-pane) reads both through
+`controller`. (`useResizable`'s controller has `getView()` too.)
+
+Two things to know besides: `getSnapshot()` reads the controller when called,
+like the actions; and in the render that adds a child to a row or column,
+`childrenOf` already lists it, and `getChild` gives it as not measured yet
+(`size` is `null`).
 
 ### Props
 
@@ -4728,6 +4987,11 @@ exported yet: outside React, you apply the sizes yourself.
 - **`priority` alone doesn't close panes first.** Every child shrinks to its
   minimum before any steps down; to keep a pane's size while others close, use
   `keepSize: "yield-first"` (see [rule 4](#4-stepping-down-to-fit)).
+- **Reading the hook in an effect.** The hook's fields and reads (`animating`,
+  `getChild`, `canSetStop`, …) are as of its render; in an effect after options
+  changed, or after a change made in an earlier effect, they're behind. Read
+  through `controller` there (see [Reads are of the
+  render](#reads-are-of-the-render)).
 - **Don't read storage during render.** Use `persist`, or `restore()` in an
   effect. Reading it while rendering makes the client disagree with the server's
   HTML.
@@ -4747,9 +5011,9 @@ development; production builds stay quiet:
   junction);
 - a `defaultSize` outside every stop with no `defaultStop` (it would show, then
   jump once measured);
-- a `setStop`, `toggle`, `setStops`, `change` or `setSize` that would leave a group with
-  nothing to take its space, or would overflow a group with `refuseOverflow`
-  (refused);
+- a `setStop`, `toggle`, `setStops`, `change` or `setSize` that would leave a
+  group with nothing to take its space, or would overflow a group with
+  `refuseOverflow` (refused);
 - a handle the resizable doesn't offer (it gets no tab stop or cursor, and does
   nothing); a handle or separator without an `aria-label`; an absolutely
   positioned handle with nothing positioned to sit against;
