@@ -759,12 +759,28 @@ describe("useResizableLayout", () => {
       >();
       panes.setStop("right", "closed");
       panes.setStops({ left: "open", right: "closed" });
+      panes.change({ stops: { left: "open" }, sizes: { right: "40%" } });
+      // @ts-expect-error: not one of its stops
+      panes.change({ stops: { left: "rail" } });
       // @ts-expect-error: not one of their stops
       panes.setStop("left", "rail");
       const remote = createLayoutRemote<typeof layout>();
       remote.current?.setStop("left", "closed");
     }
     expect(useTypes).toBeTypeOf("function");
+  });
+});
+
+describe("useResizableLayout's change", () => {
+  it("sizes a child whose id is also an object's key", async () => {
+    render(
+      <Group
+        layout={row({ id: "constructor", defaultSize: 400 }, { id: "other" })}
+      />,
+    );
+    await report({ constructor: 600, other: 600 });
+    act(() => latest.change({ sizes: { constructor: 300 } }));
+    expect(latest.getChild("constructor")?.size).toBe(300);
   });
 });
 

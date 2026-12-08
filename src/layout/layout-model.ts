@@ -32,6 +32,7 @@
  * and restoring in `layout-snapshot.ts`.
  */
 import type { ChangeCause } from "../foundation/controller-core.js";
+import { toCss } from "../foundation/css.js";
 import { walkDrag } from "../foundation/drag-path.js";
 import type { KeyboardIntent } from "../foundation/keyboard.js";
 import { hasOwn, own, setOwn } from "../foundation/own.js";
@@ -1228,6 +1229,7 @@ function planAdjustment(
   state: LayoutState,
   id: string,
   change: (item: GroupItem, node: ChildNode, group: GroupNode) => GroupItem,
+  held?: ReadonlySet<string>,
 ): Adjustment | null {
   const group = indexTree(state.config.root).parents.get(id);
   if (!group) return null;
@@ -1241,11 +1243,13 @@ function planAdjustment(
   const shown = fittedItems(committed, group);
   const stepped = isStepped(shown[index]);
   // Locked siblings keep their size while any other can give (as with
-  // `keepSize`); the child itself can move.
+  // `keepSize`), and so do those `held` (sized earlier in the same call);
+  // the child itself can move.
   const items = shown.map((item, position) =>
     position === index
       ? chosenItem(committed, id, item)
-      : group.children[position].locked
+      : group.children[position].locked ||
+          held?.has(group.children[position].id)
         ? { ...item, keepSize: true }
         : item,
   );
@@ -1514,59 +1518,181 @@ export function setChildStops(
   changes: readonly (readonly [id: string, stop: string])[],
   quiet = false,
 ): LayoutState {
+  return applyRequests(
+    state,
+    changes.map(([id, stop]) => ({ id, stop })),
+    "stop",
+    quiet ? null : "setStops",
+  );
+}
+
+/** One child's part of a `change`: a stop, a size, or both. */
+export interface ChildRequest {
+  readonly id: string;
+  readonly stop?: string;
+  readonly size?: Size;
+}
+
+/**
+ * Stops and sizes for several children at once, as one change (`change`):
+ * the children given only a stop move first, then those given a size, in
+ * the order given, so a size asked for comes before one a child opening
+ * remembers. Sizes keep each other while anything else can give; of two
+ * that can't both fit, the later one is kept (each is protected as it's
+ * made: see `protectedChild`). A `%` is of its group's space as it ends. A size alone lands as
+ * `setChildSize`'s does; with a stop, the stop decides where it goes and
+ * the size is kept within it (a point's size is the point's). Otherwise as
+ * `setChildStops`: one refused at its turn is tried again after the rest,
+ * overflow is judged where they all end (a child asked for in a group with
+ * `refuseOverflow` mustn't end stepped down), and it's all or nothing.
+ * `kind` is the change's: `stop` if any child is given one, else `size`.
+ * Throws for an unknown stop.
+ */
+export function changeChildren(
+  state: LayoutState,
+  requests: readonly ChildRequest[],
+  kind: ChangeKind,
+  quiet = false,
+): LayoutState {
+  return applyRequests(
+    state,
+    [
+      ...requests.filter((request) => request.size === undefined),
+      ...requests.filter((request) => request.size !== undefined),
+    ],
+    kind,
+    quiet ? null : "change",
+  );
+}
+
+/**
+ * Makes `requests` as one change of `kind` (see `changeChildren`); all or
+ * nothing. `name` is the call's, for warnings, or `null` for none.
+ *
+ * Those with only a stop go first, each refused at its turn tried again
+ * once the rest are made. Then those with a size, in order, each keeping
+ * the sizes of those before it (`held`) while any other child can give,
+ * so they don't take back room from each other; a later one takes it only
+ * where both can't fit. Any still refused are tried again; then the sizes
+ * once more, in order: a stop that waited for them may have moved them,
+ * and a `%` resolves against its group's space as it ends. Nothing happens
+ * if a group a request is in hasn't been measured yet.
+ */
+function applyRequests(
+  state: LayoutState,
+  requests: readonly ChildRequest[],
+  kind: ChangeKind,
+  name: string | null,
+): LayoutState {
+  const stops = requests.filter((request) => request.size === undefined);
+  const sizes = requests.filter((request) => request.size !== undefined);
   let next = state;
-  let pending = changes;
-  while (pending.length > 0) {
-    const waiting: (readonly [string, string])[] = [];
-    for (const [id, stop] of pending) {
-      const planned = planAdjustment(next, id, toStop(next, stop, false));
-      // There already (or no such child): nothing to do.
-      if (!planned) continue;
-      if (isRefused(planned)) {
-        waiting.push([id, stop]);
-        continue;
-      }
-      next = applyAdjustment(next, planned, id, "stop", false);
-    }
-    if (waiting.length === pending.length) {
-      if (!quiet) {
-        const refused = waiting
-          .map(([id, stop]) => `"${id}" to "${stop}"`)
-          .join(", ");
-        warnOnce(
-          `setStops: ${refused} would leave a group with nothing to take its space, even after the other changes, so none of them happen.`,
+  /**
+   * Makes `pending` in order, again and again while some are made;
+   * returns those still refused, or `null` if a group isn't measured.
+   */
+  const make = (pending: readonly ChildRequest[]) => {
+    const held = new Set<string>();
+    let rest = pending;
+    while (rest.length > 0) {
+      const waiting: ChildRequest[] = [];
+      for (const request of rest) {
+        const planned = planAdjustment(
+          next,
+          request.id,
+          requestTarget(next, request),
+          held,
         );
+        if (request.size !== undefined) held.add(request.id);
+        // There already (or no such child): nothing to do.
+        if (!planned) continue;
+        if (!own(planned.committed.spaces, planned.group.id)) return null;
+        if (isRefused(planned)) {
+          waiting.push(request);
+          continue;
+        }
+        next = applyAdjustment(next, planned, request.id, kind, false);
       }
-      return state;
+      if (waiting.length === rest.length) return waiting;
+      rest = waiting;
     }
-    pending = waiting;
+    return [];
+  };
+  const first = make(stops);
+  if (!first) return state;
+  const second = make(sizes);
+  if (!second) return state;
+  const refused =
+    first.length + second.length > 0 ? make([...first, ...second]) : [];
+  if (!refused) return state;
+  if (refused.length > 0) {
+    if (name) {
+      warnOnce(
+        `${name}: ${describeRequests(refused)} would leave a group with nothing to take its space, even after the other changes, so none of them happen.`,
+      );
+    }
+    return state;
   }
-  if (next === state || !overflowsAt(state, next, changes)) return next;
-  if (!quiet) {
+  // The sizes again, where everything ends (one refused now stays where it
+  // was).
+  if (sizes.length > 0 && !make(sizes)) return state;
+  if (next === state || !overflowsAt(state, next, requests)) return next;
+  if (name) {
     warnOnce(
-      `setStops: ${changes.map(([id, stop]) => `"${id}" to "${stop}"`).join(", ")} would overflow a group with refuseOverflow, so none of them happen.`,
+      `${name}: ${describeRequests(requests)} would overflow a group with refuseOverflow, so none of them happen.`,
     );
   }
   return state;
 }
 
+/** Where `request` takes its child, from `state` (see `planAdjustment`). */
+function requestTarget(state: LayoutState, request: ChildRequest) {
+  const { stop, size } = request;
+  if (size === undefined) return toStop(state, stop!, false);
+  if (stop === undefined) return toSize(state, size);
+  return (item: GroupItem, node: ChildNode, group: GroupNode): GroupItem => {
+    checkStop(node, stop);
+    const found = findStop(item.track, stop);
+    if (!found) return item;
+    const requested = resolveSize(size, contextOf(state, group)) ?? item.size;
+    return { ...item, stop, size: within(found, requested) };
+  };
+}
+
+/** Requests, for a warning: `"a" to "open"`, `"b" to 40%`. */
+function describeRequests(requests: readonly ChildRequest[]): string {
+  return requests
+    .map(({ id, stop, size }) =>
+      [
+        `"${id}"`,
+        stop === undefined ? "" : ` to "${stop}"`,
+        size === undefined
+          ? ""
+          : `${stop === undefined ? " to" : " at"} ${toCss(size)}`,
+      ].join(""),
+    )
+    .join(", ");
+}
+
 /**
- * Whether `setChildStops` ends refused for overflow (see there): `after`
- * overflows a group with `refuseOverflow` more than `before`, or shows a
- * child asked for in one stepped down.
+ * Whether `applyRequests` ends refused for overflow (see `setChildStops`):
+ * `after` overflows a group with `refuseOverflow` more than `before`, or
+ * shows a child asked for in one stepped down (not at the stop asked for,
+ * or for a size alone, stepped down from where it landed).
  */
 function overflowsAt(
   before: LayoutState,
   after: LayoutState,
-  changes: readonly (readonly [id: string, stop: string])[],
+  requests: readonly ChildRequest[],
 ): boolean {
   if (overflowsMore(before, after)) return true;
   const { parents } = indexTree(after.config.root);
   const { nodes } = getLayoutRendering(after);
-  return changes.some(
-    ([id, stop]) =>
-      parents.get(id)?.refuseOverflow === true && nodes.get(id)?.stop !== stop,
-  );
+  return requests.some(({ id, stop }) => {
+    if (parents.get(id)?.refuseOverflow !== true) return false;
+    const node = nodes.get(id);
+    return stop === undefined ? node?.yieldedFrom != null : node?.stop !== stop;
+  });
 }
 
 /**
@@ -1731,11 +1857,16 @@ export function setChildSize(
   id: string,
   size: Size,
 ): LayoutState {
-  return adjustNode(state, id, "size", (item, _node, group) => {
+  return adjustNode(state, id, "size", toSize(state, size));
+}
+
+/** Where asking for `size` takes a node: see `setChildSize`. */
+function toSize(state: LayoutState, size: Size) {
+  return (item: GroupItem, _node: ChildNode, group: GroupNode): GroupItem => {
     const requested = resolveSize(size, contextOf(state, group)) ?? item.size;
     const landed = land(item.track, requested, item.stop);
     return { ...item, stop: landed.stop, size: landed.size };
-  });
+  };
 }
 
 // --- Keyboard ----------------------------------------------------------------

@@ -15,7 +15,11 @@ import type { RefCallback } from "../foundation/ref-callback.js";
 import type { Remote } from "../foundation/remote.js";
 import type { SizeValue } from "../foundation/size.js";
 import type { LayoutOptions } from "./layout-config.js";
-import type { LayoutCallbacks, LayoutController } from "./layout-controller.js";
+import type {
+  LayoutCallbacks,
+  LayoutChanges,
+  LayoutController,
+} from "./layout-controller.js";
 import type {
   ResizableLayoutChild,
   ResizableLayoutView,
@@ -305,6 +309,22 @@ export interface ResizableLayout<Id extends string = string> extends Omit<
   /** Whether `setStops(stops)` would change anything (see `canSetStop`). */
   canSetStops(stops: Partial<Record<Id, string>>): boolean;
   /**
+   * Gives several children stops and sizes at once, as one change (one
+   * transition, one `onChange`, one save), laid out once with them all:
+   * `change({ stops: { files: "closed" }, sizes: { preview: "50%" } })`
+   * closes files and gives the preview half, however they'd have fitted
+   * on the way. Children given only a stop move first, then those given a
+   * size (in the order `sizes` has them), so a size asked for beats the one
+   * a child opening remembers. Sizes keep each other while anything else
+   * can give; of two that can't both fit, the later one is kept. A size alone lands as
+   * `setSize`'s does; with a stop for the same child, the stop decides
+   * where it goes, and the size is kept within it. As `setStops`: one
+   * refused at its turn is tried again after the rest, and it's all or
+   * nothing. Its kind (`transition.changes`, and `onChange`'s cause) is
+   * `stop` if any child is given a stop, else `size`.
+   */
+  change(changes: LayoutChanges<Id>): void;
+  /**
    * Whether `setStop(id, stop)` would change anything, for disabling a
    * control that wouldn't: `false` if it would change nothing (a child
    * stepped down to `stop` changes: it's chosen there, so it stays when
@@ -428,6 +448,12 @@ type StopsFor<Id extends string, Stops> = {
   [K in Id]?: StopName<Stops, K>;
 };
 
+/** `change`'s argument, typed: each child's own stops, and sizes by id. */
+type ChangesFor<Id extends string, Stops> = {
+  stops?: StopsFor<Id, Stops>;
+  sizes?: Partial<Record<Id, SizeValue>>;
+};
+
 /** `T` is one string literal (not a union of them, nor `string`). */
 type IsOne<T, U = T> = [T] extends [never]
   ? false
@@ -547,6 +573,7 @@ export type ResizableLayoutOf<O> = Omit<
   | "toggle"
   | "setStops"
   | "canSetStops"
+  | "change"
   | "canSetStop"
   | "canToggle"
   | "setSize"
@@ -584,6 +611,7 @@ export type ResizableLayoutOf<O> = Omit<
   toggle<K extends ChildIdsOf<O>>(id: K, stop: StopName<StopsOf<O>, K>): void;
   setStops(stops: StopsFor<ChildIdsOf<O>, StopsOf<O>>): void;
   canSetStops(stops: StopsFor<ChildIdsOf<O>, StopsOf<O>>): boolean;
+  change(changes: ChangesFor<ChildIdsOf<O>, StopsOf<O>>): void;
   canSetStop<K extends ChildIdsOf<O>>(
     id: K,
     stop: StopName<StopsOf<O>, K>,
@@ -646,6 +674,7 @@ export interface LayoutRemoteEndpoint<
   setStops(stops: StopsFor<C["childIds"], C["stops"]>): void;
   /** As the hook's, but from the layout as it is when called. */
   canSetStops(stops: StopsFor<C["childIds"], C["stops"]>): boolean;
+  change(changes: ChangesFor<C["childIds"], C["stops"]>): void;
   /** As the hook's, but from the layout as it is when called. */
   canSetStop<K extends C["childIds"]>(
     id: K,

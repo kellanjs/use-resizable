@@ -16,6 +16,7 @@ import {
 import { ignorePress } from "../foundation/drag-session.js";
 import { readKeyboardIntent } from "../foundation/keyboard.js";
 import { observeSize } from "../foundation/observe-size.js";
+import { own } from "../foundation/own.js";
 import { type RefCallback, refCallback } from "../foundation/ref-callback.js";
 import { type SizeValue, parseSize } from "../foundation/size.js";
 import {
@@ -38,9 +39,11 @@ import {
 import { holdContent, withSliding } from "./layout-content.js";
 import { createLayoutMeasurement } from "./layout-measurement.js";
 import {
+  type ChildRequest,
   allowsStop,
   applyKeyboard,
   cancelDrag,
+  changeChildren,
   endDrag,
   hover,
   moveDrag,
@@ -158,6 +161,23 @@ export interface LayoutController {
   setStops(stops: Readonly<Record<string, string | undefined>>): void;
   /** Whether `setStops(stops)` would change anything. */
   canSetStops(stops: Readonly<Record<string, string | undefined>>): boolean;
+  /**
+   * Gives several children stops and sizes at once, as one change (one
+   * transition, one `onChange`, one save), laid out once with them all:
+   * `change({ stops: { files: "closed" }, sizes: { preview: "50%" } })`.
+   * Those given only a stop move first, then those given a size, in the
+   * order `sizes` has them, so a size asked for beats the size a child
+   * opening remembers. Sizes keep each other while anything else can give;
+   * of two that can't both fit, the later one is kept. A `%` is of its
+   * group's space as the change ends. A size
+   * alone lands as `setSize`'s does; with a stop for the same child, the
+   * stop decides where it goes, and the size is kept within it. As
+   * `setStops`: one refused at its turn is tried again after the rest, and
+   * it's all or nothing. Its kind (for `transition.changes`, and the cause
+   * `onChange` is given) is `stop` if any child is given a stop, else
+   * `size`. Throws for an unknown stop.
+   */
+  change(changes: LayoutChanges): void;
   /**
    * Whether `setStop(id, stop)` would change anything, for disabling a control
    * that wouldn't: `false` if it would change nothing (a child stepped down to
@@ -598,6 +618,15 @@ export function createLayoutControllerWithState(
       const state = store.get();
       return setChildStops(state, stopChanges(stops), true) !== state;
     },
+    change: ({ stops = {}, sizes = {} }) =>
+      core.act((now) => {
+        const requests = childRequests(stops, sizes);
+        for (const { size } of requests) if (size) core.withViewportFor(size);
+        const kind = requests.some((request) => request.stop !== undefined)
+          ? "stop"
+          : "size";
+        now.commit(kind, (state) => changeChildren(state, requests, kind));
+      }),
     canSetStop: (id, stop) => allowsStop(store.get(), id, stop),
     canToggle: (id, stop) => allowsStop(store.get(), id, stop, true),
     setSize: (id, size) =>
@@ -610,6 +639,38 @@ export function createLayoutControllerWithState(
     restore: core.restore,
     reset: (id) => commit("reset", (state) => resetToDefaults(state, id)),
   };
+}
+
+/**
+ * `change`'s argument: some of the children, each with a stop, a size, or
+ * both (`undefined`s are left out).
+ */
+export interface LayoutChanges<Id extends string = string> {
+  stops?: Readonly<Partial<Record<Id, string>>>;
+  sizes?: Readonly<Partial<Record<Id, SizeValue>>>;
+}
+
+/**
+ * `change`'s argument as one request a child: those given only a stop, in
+ * the order `stops` has them, then those given a size, in the order
+ * `sizes` has them (with their stop, if given one). Sizes are parsed.
+ */
+function childRequests(
+  stops: Readonly<Record<string, string | undefined>>,
+  sizes: Readonly<Record<string, SizeValue | undefined>>,
+): ChildRequest[] {
+  const sized: ChildRequest[] = Object.entries(sizes).flatMap(([id, size]) =>
+    size === undefined
+      ? []
+      : [{ id, stop: own(stops, id), size: parseSize(size) }],
+  );
+  const ids = new Set(sized.map((request) => request.id));
+  return [
+    ...stopChanges(stops)
+      .filter(([id]) => !ids.has(id))
+      .map(([id, stop]) => ({ id, stop })),
+    ...sized,
+  ];
 }
 
 /** `setStops`' argument as `[id, stop]` pairs, leaving out `undefined`s. */

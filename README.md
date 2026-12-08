@@ -1309,8 +1309,8 @@ The sizes in a layout are worked out together, in one of two ways:
 - **A fit** shares out a group's space among its children. It happens when the
   space changes (the window or the container resizing, or an outer separator
   resizing a nested group), when a call sizes a child (`setStop`, `toggle`,
-  `setStops`, `setSize`, `reset(id)`), when children are added or removed, and
-  when the options change.
+  `setStops`, `change`, `setSize`, `reset(id)`), when children are added or
+  removed, and when the options change.
 
 The rules below are for fits. Each fit starts from what's saved for each child,
 the stop chosen for it and its size in each range (what the user or your code
@@ -1365,7 +1365,7 @@ doesn't count: a child's `%` is of its group's space, so it can never reach it.
 One in pixels does, even if it's wider than the space now: the space can grow
 past it.) The library keeps one:
 
-- `setStop`, `toggle`, `setStops` or `setSize` that would leave none (shrinking
+- `setStop`, `toggle`, `setStops`, `change` or `setSize` that would leave none (shrinking
   the last open pane to a strip, say) does nothing, with a warning in
   development. Drags and keys can't get there either. To disable a control that
   would be refused, ask first: `canSetStop(id, stop)`, `canToggle(id, stop)` and
@@ -1668,7 +1668,7 @@ layout: {
 },
 ```
 
-Then a `setStop`, `toggle`, `setStops`, `setSize` or `reset(id)` that would
+Then a `setStop`, `toggle`, `setStops`, `change`, `setSize` or `reset(id)` that would
 leave its children further past its space than they are does nothing, and
 `canSetStop`, `canToggle` and `canSetStops` say so beforehand, so a button can
 be disabled, or the app can say there's no room. So does a call that would show
@@ -1681,7 +1681,7 @@ its minimum anyway.
 ### 6. What a call protects, and what a drag keeps
 
 **A call's child steps down last.** The child a call last changed (`setStop`,
-`toggle`, `setSize`, `reset(id)`; with `setStops`, the last child it moved) is
+`toggle`, `setSize`, `reset(id)`; with `setStops` or `change`, the last child it moved) is
 the **protected child**: it gives way last of all ([rule
 2](#2-shrinking-who-gives-way)), and it steps down last, after every other
 child, `keepSize` ones included ([rule 4](#4-stepping-down-to-fit)), so what you
@@ -1748,6 +1748,45 @@ bigger:
   at their shares, and the rest of it is left empty, as in CSS.
 - A maximum of `100%` or more never stops a child, so it doesn't stop it taking
   the space ([rule 1](#1-empty-space-one-child-takes-whats-left)).
+
+### Several calls as one: `change`
+
+Each call is laid out on its own, from where the one before left things, so
+calls made one after another can end somewhere different depending on their
+order. Sizing a pane while one that's about to close is still open squeezes
+it with three open; when the other then closes, its room is shared in
+proportion, and the sizes asked for aren't the ones shown (or saved).
+
+`change` takes stops and sizes for several children as one change, laid out
+with them all, with one transition and at most one `onChange` and one save
+(none if it's refused or changes nothing):
+
+```ts
+layout.change({
+  stops: { files: "closed", outline: "open" },
+  sizes: { preview: "50%" },
+});
+```
+
+- **Stops, then sizes.** Children given only a stop move first, then those
+  given a size, in the order `sizes` has them. So a size asked for beats the
+  size a child opening remembers. Sizes keep each other: one doesn't take room
+  from a child sized before it while anything else can give, so
+  `sizes: { a: 200, b: 400 }` in a row of three gets both. Of two that can't
+  both fit, the later one is kept: it's the [protected
+  child](#6-what-a-call-protects-and-what-a-drag-keeps). A `%` is of its
+  group's space as the change ends.
+- **A size alone** lands as `setSize`'s does: on the stop that holds it, or the
+  nearest one across a gap (a child at a point at 0 opens at it).
+- **A stop and a size for the same child**: the stop decides where it goes, and
+  the size is kept within it (its least or its most, if it's outside them; a
+  point's size is the point's).
+- **As `setStops`**: one refused at its turn (closing the last open pane before
+  another opens) is tried again after the rest, overflow is judged where they
+  all end, and it's all or nothing. With `refuseOverflow`, a child given a stop
+  must end there, and one given a size mustn't end stepped down.
+- **Its kind** is `stop` if any child is given a stop, else `size`: for
+  `transition.changes`, and the `cause` `onChange` is given.
 
 ### Questions
 
@@ -2188,13 +2227,13 @@ options](#persist-options).
 `onChange(snapshot, { cause })` is called with the same changes, and what caused
 each:
 
-| `cause`                                     | What changed it                                                                 |
-| ------------------------------------------- | ------------------------------------------------------------------------------- |
-| `"drag"`, `"keyboard"`                      | the user, dragging or with keys                                                 |
-| `"stop"`, `"size"`, `"position"`, `"reset"` | your code: `setStop`, `toggle` or `setStops`; `setSize`; `setPosition`; `reset` |
-| `"children"`                                | a layout's children added, removed or reordered                                 |
-| `"options"`                                 | other new options that changed what's shown (`persist.key`, say)                |
-| `"sync"`                                    | a change saved elsewhere, followed with `persist.sync`                          |
+| `cause`                                     | What changed it                                                                                                                     |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `"drag"`, `"keyboard"`                      | the user, dragging or with keys                                                                                                     |
+| `"stop"`, `"size"`, `"position"`, `"reset"` | your code: `setStop`, `toggle`, `setStops`, or `change` with a stop; `setSize`, or `change` with only sizes; `setPosition`; `reset` |
+| `"children"`                                | a layout's children added, removed or reordered                                                                                     |
+| `"options"`                                 | other new options that changed what's shown (`persist.key`, say)                                                                    |
+| `"sync"`                                    | a change saved elsewhere, followed with `persist.sync`                                                                              |
 
 To keep only what the user did, for undo or analytics, say:
 
@@ -2438,7 +2477,8 @@ transition: {
 ```
 
 The kinds of change (`ChangeKind`) are `drag` (a release, or Escape), `stop`
-(`setStop`, `toggle`, `setStops`), `size` (`setSize`), `position`
+(`setStop`, `toggle`, `setStops`, and `change` given a stop), `size` (`setSize`,
+and `change` given only sizes), `position`
 (`setPosition`), `keyboard`, `reset`, and in layouts, `children` (added or
 reordered: a child added grows from 0 as the others make room). When the user
 prefers reduced motion, changes don't animate unless `reducedMotion` gives a
@@ -3584,7 +3624,9 @@ function PaneView({
   rest, and with `refuseOverflow`, overflow is judged where they all end, not on
   the way (two panes too wide to be open together can swap). It's all or
   nothing: if one pane still can't move, or the end would overflow, none do, and
-  `canSetStops` says so beforehand. Panes already there are skipped.
+  `canSetStops` says so beforehand. Panes already there are skipped. To size
+  panes in the same change, give `change` their stops and sizes together (see
+  [Several calls as one](#several-calls-as-one-change)).
 - **Removing animates nothing**: a removed element is gone at once. So `close`
   sends the pane to its `gone` stop at 0 first, and removes it once `animating`
   turns off. The layout remembers a removed pane at `gone`, so if it's added
@@ -4217,27 +4259,28 @@ which it goes back to; else `null`), and every field of
 direction. In a group past its space, `contentSize` is the size it's drawn at,
 smaller than `size`.
 
-| Method                                       | Returns                             | What it does                                                                                                                                         |
-| -------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `getGroupProps(id, options?)`                | props                               | For a group's element (the root's too) or a grid's, by its id.                                                                                       |
-| `getElementProps(id, options?)`              | props                               | For an element, or a grid's cell.                                                                                                                    |
-| `getContentProps(id, options?)`              | props                               | For a wrapper around an element's content.                                                                                                           |
-| `getClipProps(id, options?)`                 | props                               | For a clip layer; `options.slide`, and `options.anchor` (`"start" \| "end"`) to choose the edge.                                                     |
-| `getSeparatorProps(before, after, options?)` | props                               | For the separator between two neighbours; `options.primary` (`"before"`, the default, or `"after"`) and, in a grid, `options.segment` (default `0`). |
-| `getJunctionProps(separators, options?)`     | props                               | For a junction dragging `separators` (`readonly [before, after][]`).                                                                                 |
-| `childrenOf(id)`                             | `{ id; kind; previous }[]`          | A group's children (`kind`: `"element"`, `"group"` or `"grid"`), or a grid's cells ([Rendering a tree](#groups-in-groups)).                          |
-| `separatorsOf(id)`                           | `{ key; before; after; segment }[]` | A group's separators, or every segment of a grid's lines.                                                                                            |
-| `getChild(id)`                               | `ResizableLayoutChild \| undefined` | An element, a nested group or grid, or a track. Typed without `undefined` for an id surely in the options ([Types](#types)).                         |
-| `setStop(id, stop)`                          | `void`                              | Moves a child to a stop; its siblings make room. Throws for an unknown stop.                                                                         |
-| `toggle(id, stop)`                           | `void`                              | Moves it to a stop, or back from it.                                                                                                                 |
-| `setStops({ [id]: stop })`                   | `void`                              | Several at once, as one change; all or nothing ([Workspace of panes](#workspace-of-panes)).                                                          |
-| `canSetStop(id, stop)`                       | `boolean`                           | Whether `setStop` would change anything: `false` if it wouldn't, if it's refused, or for an unknown id.                                              |
-| `canToggle(id, stop)`                        | `boolean`                           | Whether `toggle` would.                                                                                                                              |
-| `canSetStops({ [id]: stop })`                | `boolean`                           | Whether `setStops` would.                                                                                                                            |
-| `setSize(id, size)`                          | `void`                              | Asks for a child's size (`SizeValue`), landing like a drag; its siblings make room.                                                                  |
-| `reset(id?)`                                 | `void`                              | Back to the defaults; with a child's id, just that child, its siblings making room.                                                                  |
-| `getSnapshot()`                              | `LayoutSnapshot`                    | The saveable state.                                                                                                                                  |
-| `restore(snapshot)`                          | `void`                              | Shows a snapshot at once, without animating, calling `onChange` or saving.                                                                           |
+| Method                                       | Returns                             | What it does                                                                                                                                            |
+| -------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getGroupProps(id, options?)`                | props                               | For a group's element (the root's too) or a grid's, by its id.                                                                                          |
+| `getElementProps(id, options?)`              | props                               | For an element, or a grid's cell.                                                                                                                       |
+| `getContentProps(id, options?)`              | props                               | For a wrapper around an element's content.                                                                                                              |
+| `getClipProps(id, options?)`                 | props                               | For a clip layer; `options.slide`, and `options.anchor` (`"start" \| "end"`) to choose the edge.                                                        |
+| `getSeparatorProps(before, after, options?)` | props                               | For the separator between two neighbours; `options.primary` (`"before"`, the default, or `"after"`) and, in a grid, `options.segment` (default `0`).    |
+| `getJunctionProps(separators, options?)`     | props                               | For a junction dragging `separators` (`readonly [before, after][]`).                                                                                    |
+| `childrenOf(id)`                             | `{ id; kind; previous }[]`          | A group's children (`kind`: `"element"`, `"group"` or `"grid"`), or a grid's cells ([Rendering a tree](#groups-in-groups)).                             |
+| `separatorsOf(id)`                           | `{ key; before; after; segment }[]` | A group's separators, or every segment of a grid's lines.                                                                                               |
+| `getChild(id)`                               | `ResizableLayoutChild \| undefined` | An element, a nested group or grid, or a track. Typed without `undefined` for an id surely in the options ([Types](#types)).                            |
+| `setStop(id, stop)`                          | `void`                              | Moves a child to a stop; its siblings make room. Throws for an unknown stop.                                                                            |
+| `toggle(id, stop)`                           | `void`                              | Moves it to a stop, or back from it.                                                                                                                    |
+| `setStops({ [id]: stop })`                   | `void`                              | Several at once, as one change; all or nothing ([Workspace of panes](#workspace-of-panes)).                                                             |
+| `canSetStop(id, stop)`                       | `boolean`                           | Whether `setStop` would change anything: `false` if it wouldn't, if it's refused, or for an unknown id.                                                 |
+| `canToggle(id, stop)`                        | `boolean`                           | Whether `toggle` would.                                                                                                                                 |
+| `canSetStops({ [id]: stop })`                | `boolean`                           | Whether `setStops` would.                                                                                                                               |
+| `change({ stops, sizes })`                   | `void`                              | Stops and sizes for several children as one change, laid out once with them all; all or nothing ([Several calls as one](#several-calls-as-one-change)). |
+| `setSize(id, size)`                          | `void`                              | Asks for a child's size (`SizeValue`), landing like a drag; its siblings make room.                                                                     |
+| `reset(id?)`                                 | `void`                              | Back to the defaults; with a child's id, just that child, its siblings making room.                                                                     |
+| `getSnapshot()`                              | `LayoutSnapshot`                    | The saveable state.                                                                                                                                     |
+| `restore(snapshot)`                          | `void`                              | Shows a snapshot at once, without animating, calling `onChange` or saving.                                                                              |
 
 ### Props
 
@@ -4353,7 +4396,7 @@ reaches:
 | `getView()`                                                       | What the hook returns, without the props and methods: the controller's view ([Without React](#without-react)). |
 | `setStop`, `toggle`, `setSize`, `reset`, `getSnapshot`, `restore` | As the hook's.                                                                                                 |
 | `setPosition`                                                     | `useResizable`, `anchor: "none"`.                                                                              |
-| `setStops`, `canSetStop`, `canToggle`, `canSetStops`              | Layouts: as the hook's, but reading the layout as it is when called.                                           |
+| `setStops`, `change`, `canSetStop`, `canToggle`, `canSetStops`    | Layouts: as the hook's, but reading the layout as it is when called.                                           |
 
 `remote.subscribe(listener)` calls `listener` when a resizable attaches or
 detaches, and on every change to the attached one; it returns an unsubscribe
@@ -4568,7 +4611,7 @@ controller.subscribe(() => render(controller.getView()));
 | `mount()`                                                                                                                | Starts measuring and loads what's saved; returns its own cleanup.                                              |
 | `elementRef`, `handleRef(edge)`, `moveHandleRef`, `clipRef`                                                              | `useResizable`'s ref callbacks: attach an element, or `null` to detach.                                        |
 | `elementRef(id)`, `groupRef(id)`, `clipRef(id)`, `separatorRef(before, after, primary?, segment?)`, `junctionRef(pairs)` | A layout's ref callbacks (`pairs`: `{ before, after }[]`).                                                     |
-| `setStop`, `toggle`, `setSize`, `reset`, `getSnapshot`, `restore`                                                        | As the hook's (and `setPosition`; a layout's `setStops`, `canSetStop`, `canToggle`, `canSetStops`).            |
+| `setStop`, `toggle`, `setSize`, `reset`, `getSnapshot`, `restore`                                                        | As the hook's (and `setPosition`; a layout's `setStops`, `change`, `canSetStop`, `canToggle`, `canSetStops`).  |
 
 A `useResizable` view has `width` and `height` (size, stop, stops in pixels,
 content size…), `position`, `dragging`, `animating` and `handles`. A layout's
@@ -4599,7 +4642,8 @@ exported yet: outside React, you apply the sizes yourself.
 - **Value types:** `SizeValue`, `SizeBound`, `Anchor`, `Edge`, `Corner`,
   `HandleEdge`, `InlineEdge`, `LogicalCorner`, `LogicalHandleEdge`, `Dimension`,
   `DragTarget`, `CornerDrag`, `SeparatorPair`, `SeparatorSide`, `ResolvedStop`,
-  `ChangeCause`, `CommittedChange`, `ResizableSnapshot`, `LayoutSnapshot`.
+  `ChangeCause`, `CommittedChange`, `LayoutChanges`, `ResizableSnapshot`,
+  `LayoutSnapshot`.
 - **Return types:** `Resizable`, `ResizableOf`, `ResizableView`,
   `ResizableViewOf`, `ResizableDimension`, `ResizableLayout`,
   `ResizableLayoutOf`, `ResizableLayoutView`, `ResizableLayoutViewOf`,
@@ -4662,7 +4706,7 @@ development; production builds stay quiet:
   junction);
 - a `defaultSize` outside every stop with no `defaultStop` (it would show, then
   jump once measured);
-- a `setStop`, `toggle`, `setStops` or `setSize` that would leave a group with
+- a `setStop`, `toggle`, `setStops`, `change` or `setSize` that would leave a group with
   nothing to take its space, or would overflow a group with `refuseOverflow`
   (refused);
 - a handle the resizable doesn't offer (it gets no tab stop or cursor, and does

@@ -757,6 +757,7 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
     canSetStops: (stops) =>
       !stopChanges(stops).some(([id, stop]) => justAdded(id, stop)) &&
       setChildStops(state, stopChanges(stops), true) !== state,
+    change: controller.change,
     canSetStop: (id, stop) =>
       !justAdded(id, stop) && allowsStop(state, id, stop),
     canToggle: (id, stop) =>

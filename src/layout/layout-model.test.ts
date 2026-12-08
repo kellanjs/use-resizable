@@ -16,6 +16,7 @@ import {
   allowsStop,
   applyKeyboard,
   cancelDrag,
+  changeChildren,
   endDrag,
   measure,
   moveDrag,
@@ -4310,6 +4311,331 @@ describe("setChildStops", () => {
       const state = swap(400);
       expect(setChildStops(state, [["b", "open"]], true)).toBe(state);
     });
+  });
+});
+
+describe("changeChildren", () => {
+  const px = (value: number) => ({ value, unit: "px" as const });
+  const percent = (value: number) => ({ value, unit: "%" as const });
+  const pane = (
+    id: string,
+    extra: { defaultStop?: string } = {},
+  ): LayoutElementOptions => ({
+    id,
+    defaultSize: "50%",
+    stops: { gone: { size: 0, onlyByName: true }, open: { min: 280 } },
+    ...extra,
+  });
+  /** Three panes of at least 280 in 903, the last gone. */
+  const three = () =>
+    create(
+      {
+        layout: {
+          id: "root",
+          direction: "row",
+          children: [pane("a"), pane("b"), pane("c", { defaultStop: "gone" })],
+        },
+        elastic: false,
+      },
+      903,
+    );
+  const rounded = (state: LayoutState) =>
+    Object.fromEntries(
+      Object.entries(sizes(state)).map(([id, size]) => [
+        id,
+        size === null ? null : Math.round(size * 10) / 10,
+      ]),
+    );
+
+  it("lays out once with them all, whatever order they're written in", () => {
+    const state = three();
+    expect(rounded(state)).toEqual({ a: 451.5, b: 451.5, c: 0 });
+    const half = { a: 0, b: 451.5, c: 451.5 };
+    expect(
+      rounded(
+        changeChildren(
+          state,
+          [
+            { id: "a", stop: "gone" },
+            { id: "c", size: percent(50) },
+          ],
+          "stop",
+        ),
+      ),
+    ).toEqual(half);
+    expect(
+      rounded(
+        changeChildren(
+          state,
+          [
+            { id: "c", size: percent(50) },
+            { id: "a", stop: "gone" },
+          ],
+          "stop",
+        ),
+      ),
+    ).toEqual(half);
+    // Separately, sized first, "c" is squeezed with three open, and "a"'s
+    // room is shared in proportion when it goes.
+    const separately = setChildStop(
+      setChildSize(state, "c", percent(50)),
+      "a",
+      "gone",
+    );
+    expect(rounded(separately)).not.toEqual(half);
+  });
+
+  it("puts a size asked for before the size a child opening remembers", () => {
+    // "b" remembers 600, then goes.
+    const state = setChildStop(
+      setChildSize(three(), "b", px(600)),
+      "b",
+      "gone",
+    );
+    expect(rounded(state)).toEqual({ a: 903, b: 0, c: 0 });
+    const after = changeChildren(
+      state,
+      [
+        { id: "a", size: px(500) },
+        { id: "b", stop: "open" },
+      ],
+      "stop",
+    );
+    expect(rounded(after)).toEqual({ a: 500, b: 403, c: 0 });
+    // As the calls would, stop first.
+    expect(sizes(after)).toEqual(
+      sizes(setChildSize(setChildStop(state, "b", "open"), "a", px(500))),
+    );
+  });
+
+  it("keeps each size it's given, where they fit together", () => {
+    const state = create(
+      {
+        layout: {
+          id: "root",
+          direction: "row",
+          children: [
+            { id: "a", defaultSize: 300 },
+            { id: "b", defaultSize: 300 },
+            { id: "c", defaultSize: 300 },
+          ],
+        },
+        elastic: false,
+      },
+      900,
+    );
+    const both = [
+      { id: "a", size: px(200) },
+      { id: "b", size: px(400) },
+    ];
+    expect(sizes(changeChildren(state, both, "size"))).toEqual({
+      a: 200,
+      b: 400,
+      c: 300,
+    });
+    // Where they can't both fit, the later one is kept.
+    const clash = [
+      { id: "a", size: px(600) },
+      { id: "b", size: px(600) },
+    ];
+    expect(sizes(changeChildren(state, clash, "size"))).toMatchObject({
+      b: 600,
+    });
+  });
+
+  it("sizes against the stops where they end, even one that waited", () => {
+    const closable = (id: string, open = false): LayoutElementOptions => ({
+      id,
+      defaultSize: 300,
+      ...(open ? {} : { defaultStop: "gone" }),
+      stops: { gone: 0, open: { min: 100 } },
+    });
+    const state = create(
+      {
+        layout: {
+          id: "root",
+          direction: "row",
+          children: [closable("a", true), closable("b"), closable("c")],
+        },
+        elastic: false,
+      },
+      900,
+    );
+    expect(sizes(state)).toEqual({ a: 900, b: 0, c: 0 });
+    // "a" can't close until "b" opens: it waits, whichever order.
+    for (const stops of [
+      [
+        { id: "a", stop: "gone" },
+        { id: "b", stop: "open" },
+      ],
+      [
+        { id: "b", stop: "open" },
+        { id: "a", stop: "gone" },
+      ],
+    ]) {
+      expect(
+        sizes(
+          changeChildren(state, [...stops, { id: "c", size: px(450) }], "stop"),
+        ),
+      ).toEqual({ a: 0, b: 450, c: 450 });
+    }
+  });
+
+  it("resolves a % against its group's space as it ends", () => {
+    const state = measure(
+      createLayoutState(
+        parseLayoutOptions({
+          layout: {
+            id: "root",
+            direction: "row",
+            children: [
+              {
+                id: "g",
+                direction: "row",
+                defaultSize: 400,
+                children: [
+                  { id: "k", defaultSize: 200, keepSize: true },
+                  { id: "f" },
+                ],
+              },
+              { id: "rest" },
+            ],
+          },
+          elastic: false,
+        }),
+      ),
+      { root: groupSpace(1000), g: groupSpace(400) },
+    );
+    expect(sizes(state)).toMatchObject({ g: 400, k: 200 });
+    for (const order of [
+      [
+        { id: "k", size: percent(50) },
+        { id: "g", size: px(600) },
+      ],
+      [
+        { id: "g", size: px(600) },
+        { id: "k", size: percent(50) },
+      ],
+    ]) {
+      expect(sizes(changeChildren(state, order, "size"))).toMatchObject({
+        g: 600,
+        k: 300,
+      });
+    }
+  });
+
+  it("does nothing while a group it changes isn't measured yet", () => {
+    const state = three();
+    const added = reconfigure(state, {
+      layout: {
+        id: "root",
+        direction: "row",
+        children: [
+          pane("a"),
+          pane("b"),
+          {
+            id: "side",
+            direction: "column",
+            children: [pane("x"), pane("y")],
+          },
+        ],
+      },
+      elastic: false,
+    });
+    expect(added.spaces.side).toBeUndefined();
+    expect(
+      changeChildren(
+        added,
+        [
+          { id: "a", size: px(300) },
+          { id: "x", stop: "gone" },
+        ],
+        "stop",
+      ),
+    ).toBe(added);
+  });
+
+  it("keeps a size within the stop given with it", () => {
+    const state = three();
+    // Opened at 100: the stop's least.
+    const opened = changeChildren(
+      state,
+      [{ id: "c", stop: "open", size: px(100) }],
+      "stop",
+    );
+    expect(rounded(opened).c).toBe(280);
+    // A point's size is the point's.
+    const gone = changeChildren(
+      state,
+      [{ id: "a", stop: "gone", size: px(300) }],
+      "stop",
+    );
+    expect(rounded(gone).a).toBe(0);
+    expect(getLayoutRendering(gone).nodes.get("a")?.stop).toBe("gone");
+  });
+
+  it("lands a size alone as setChildSize does", () => {
+    const state = three();
+    for (const size of [percent(50), px(0), px(5000)]) {
+      expect(sizes(changeChildren(state, [{ id: "c", size }], "size"))).toEqual(
+        sizes(setChildSize(state, "c", size)),
+      );
+    }
+  });
+
+  it("changes nothing for children already there", () => {
+    const state = three();
+    expect(changeChildren(state, [{ id: "a", stop: "open" }], "stop")).toBe(
+      state,
+    );
+  });
+
+  it("is all or nothing, with a warning, and throws for an unknown stop", () => {
+    resetWarnings();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const state = three();
+    const all = [
+      { id: "a", stop: "gone" },
+      { id: "b", stop: "gone" },
+      { id: "c", size: px(0) },
+    ];
+    expect(changeChildren(state, all, "stop")).toBe(state);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/change: .* so none of them happen/),
+    );
+    warn.mockRestore();
+    expect(() =>
+      changeChildren(state, [{ id: "a", stop: "rail", size: px(10) }], "stop"),
+    ).toThrow();
+  });
+
+  it("refuses an end that shows a child given a size stepped down, with refuseOverflow", () => {
+    const options = (refuseOverflow: boolean): LayoutOptions => ({
+      layout: {
+        id: "root",
+        direction: "row",
+        refuseOverflow,
+        children: [
+          {
+            id: "a",
+            defaultStop: "rail",
+            stops: { rail: 48, open: { min: 300 } },
+            yieldTo: { open: "rail" },
+          },
+          { id: "b", minSize: 400 },
+        ],
+      },
+      elastic: false,
+    });
+    const request = [{ id: "a", size: px(300) }];
+    // Without it, "a" is shown stepped down to its rail.
+    const free = create(options(false), 600);
+    const stepped = changeChildren(free, request, "size");
+    expect(getLayoutRendering(stepped).nodes.get("a")?.yieldedFrom).toBe(
+      "open",
+    );
+    const refusing = create(options(true), 600);
+    expect(changeChildren(refusing, request, "size", true)).toBe(refusing);
   });
 });
 

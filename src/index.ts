@@ -92,6 +92,7 @@ export {
   useResizableLayout,
 } from "./layout/use-resizable-layout.js";
 export {
+  type LayoutChanges,
   type LayoutController,
   type LayoutControllerOptions,
   createLayoutController,

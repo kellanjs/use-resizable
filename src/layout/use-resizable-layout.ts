@@ -164,6 +164,7 @@ function endpointOf(controller: LayoutController): LayoutRemoteEndpoint {
     toggle: controller.toggle,
     setStops: controller.setStops,
     canSetStops: controller.canSetStops,
+    change: controller.change,
     canSetStop: controller.canSetStop,
     canToggle: controller.canToggle,
     setSize: controller.setSize,

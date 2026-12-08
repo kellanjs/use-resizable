@@ -368,6 +368,83 @@ describe("setStops", () => {
   });
 });
 
+describe("change", () => {
+  async function setup() {
+    const remote = createLayoutRemote<typeof workspaceLayout>();
+    const { storage } = memoryStorage();
+    const saves = vi.spyOn(storage, "setItem");
+    const onChange = vi.fn();
+    render(
+      <Workspace
+        remote={remote}
+        onChange={onChange}
+        persist={{ key: "workspace", storage }}
+      />,
+    );
+    await measureWorkspace();
+    return { workspace: remote.current!, onChange, saves };
+  }
+
+  it("gives stops and sizes as one change: one onChange, one save", async () => {
+    const { workspace, onChange, saves } = await setup();
+    act(() =>
+      workspace.change({ stops: { display: "open" }, sizes: { note: 300 } }),
+    );
+    expect(workspace.getView().children.note.size).toBe(300);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    // A stop was given: it's that kind of change.
+    expect(onChange.mock.calls[0][1]).toEqual({ cause: "stop" });
+    expect(saves).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the last size in sizes where two can't both fit, given a stop or not", async () => {
+    const { workspace } = await setup();
+    act(() =>
+      workspace.change({
+        stops: { note: "open" },
+        sizes: { display: 600, note: 600 },
+      }),
+    );
+    const { children } = workspace.getView();
+    expect([children.display.size, children.note.size]).toEqual([400, 600]);
+  });
+
+  it("is a size change when it gives only sizes", async () => {
+    const { workspace, onChange } = await setup();
+    act(() => workspace.change({ sizes: { display: "40%", note: undefined } }));
+    expect(workspace.getView().children.display.size).toBe(400);
+    expect(onChange.mock.calls).toEqual([
+      [expect.anything(), { cause: "size" }],
+    ]);
+  });
+
+  it("neither reports nor saves when nothing changes, or it's refused", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { workspace, onChange, saves } = await setup();
+    act(() => workspace.change({ stops: { display: "open" } }));
+    act(() => workspace.change({}));
+    act(() =>
+      workspace.change({ stops: { display: "closed", note: "closed" } }),
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    expect(saves).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("types ids and stops", () => {
+    const remote = createLayoutRemote<typeof workspaceLayout>();
+    // @ts-expect-error: not one of the note's stops
+    remote.current?.change({ stops: { note: "rail" } });
+    // @ts-expect-error: not a child
+    remote.current?.change({ sizes: { notes: 300 } });
+    remote.current?.change({
+      stops: { note: "open" },
+      sizes: { display: "40%" },
+    });
+    expect(remote.current).toBeNull();
+  });
+});
+
 describe("useResizableRemote", () => {
   function Reader({
     remote,
