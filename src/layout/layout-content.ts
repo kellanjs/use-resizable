@@ -12,6 +12,7 @@ import {
   holdsWhileAnimating,
   laidOutContentSize,
 } from "../foundation/props.js";
+import { ZERO } from "../foundation/stops.js";
 import type { LayoutState } from "./layout-config.js";
 import {
   getLayoutContentRendering,
@@ -29,9 +30,66 @@ export function withSliding(
   begins: boolean,
   shown?: ReadonlyMap<string, number>,
 ): LayoutState {
-  return recordSliding(before, after, begins, (was, now) =>
-    slidingParts(was, now, shown),
+  return withAnchors(
+    before,
+    recordSliding(before, after, begins, (was, now) =>
+      slidingParts(was, now, shown),
+    ),
+    shown,
   );
+}
+
+/**
+ * `after`, with the edge each child's clip pins its content to by default
+ * through the change in progress (`anchors`), decided as `sliding` is: as
+ * a drag or an animated change begins. A child keeps the edge its content
+ * is pinned to then (where one under way had it, or by where it sat), so
+ * what's showing doesn't move; one at 0, showing nothing, takes the edge
+ * for where it sits now. It stays until the change ends, whatever's added
+ * or moved meanwhile. `null` at rest. `shown`, as for `holdContent`.
+ */
+function withAnchors(
+  before: LayoutState,
+  after: LayoutState,
+  shown?: ReadonlyMap<string, number>,
+): LayoutState {
+  if (after.sliding === null) {
+    return after.anchors === null ? after : { ...after, anchors: null };
+  }
+  // Not decided again: the change under way goes on.
+  if (after.sliding === before.sliding && after.anchors !== null) return after;
+  const was = defaultAnchors(before);
+  const sizes = laidOutContent(before, shown);
+  const anchors: Record<string, "start" | "end"> = {};
+  for (const [id, anchor] of Object.entries(defaultAnchors(after))) {
+    const size = sizes.get(id)?.size;
+    const showing = size != null && size >= ZERO;
+    setOwn(
+      anchors,
+      id,
+      showing ? (own(before.anchors, id) ?? own(was, id) ?? anchor) : anchor,
+    );
+  }
+  return { ...after, anchors };
+}
+
+/**
+ * Each group's children's default clip edge, by id: the last one's (after
+ * a first) its end, the others' their start.
+ */
+function defaultAnchors(state: LayoutState): Record<string, "start" | "end"> {
+  const anchors: Record<string, "start" | "end"> = {};
+  for (const group of indexTree(state.config.root).groups) {
+    group.children.forEach((child, index) => {
+      setOwn(anchors, child.id, defaultAnchor(index, group.children.length));
+    });
+  }
+  return anchors;
+}
+
+/** A group's child's default clip edge, by where it sits among `count`. */
+export function defaultAnchor(index: number, count: number): "start" | "end" {
+  return index > 0 && index === count - 1 ? "end" : "start";
 }
 
 /** Each child, for `recordSliding`. */

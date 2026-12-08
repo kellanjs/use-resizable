@@ -34,6 +34,7 @@ import {
   templateOf,
 } from "./grid-lines.js";
 import type { LayoutOptions, LayoutState } from "./layout-config.js";
+import { defaultAnchor } from "./layout-content.js";
 import {
   type LayoutControllerWithState,
   stopChanges,
@@ -542,9 +543,11 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
       } else if (node?.kind === "element") {
         const group = tree.parents.get(id)!;
         const index = group.children.findIndex((child) => child.id === id);
+        // Mid-change, where it sat as the change began.
         const placed =
           anchor ??
-          (index > 0 && index === group.children.length - 1 ? "end" : "start");
+          own(state.anchors, id) ??
+          defaultAnchor(index, group.children.length);
         slides = slide && (own(state.sliding, id) ?? false);
         const side = slides ? (placed === "start" ? "end" : "start") : placed;
         pins =

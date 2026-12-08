@@ -212,6 +212,14 @@ export interface LayoutState {
    */
   readonly sliding: Readonly<Record<string, boolean>> | null;
   /**
+   * The edge each child's clip layer pins its content to by default, by
+   * where it sat when the change in progress began, by id (see
+   * `withAnchors`); `null` at rest, where it's by where it sits now. A
+   * child added or moved mid-change would otherwise flip a neighbour's
+   * (the last child's is its end), moving content it's partly covering.
+   */
+  readonly anchors: Readonly<Record<string, "start" | "end">> | null;
+  /**
    * What's under a mouse or pen, if anything: a separator's pair, or a
    * junction's. The rendering expands it into every separator a press there
    * would drag (see `data-hover`).
@@ -281,6 +289,7 @@ export function createLayoutState(
     previousStops: {},
     fromStops: null,
     sliding: null,
+    anchors: null,
     hovered: null,
     heldContent: null,
     protectedChild: null,

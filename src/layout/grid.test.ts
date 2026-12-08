@@ -18,6 +18,11 @@ import {
   setConfig,
   startDrag,
 } from "./layout-model.js";
+import {
+  getLayoutRendering,
+  moves,
+  playsTransition,
+} from "./layout-rendering.js";
 import { toSnapshot } from "./layout-snapshot.js";
 import {
   type GridNode,
@@ -460,5 +465,80 @@ describe("groups and grids in a grid's cells", () => {
 
   it("refuses a stop for a cell's group, which is its tracks' size", () => {
     expect(allowsStop(create(), "log", "anything")).toBe(false);
+  });
+});
+
+describe("what a grid change draws", () => {
+  const reconfigure = (state: LayoutState, grid: LayoutGridOptions) =>
+    setConfig(state, parseLayoutOptions({ layout: grid, elastic: false }));
+
+  it("goes by each track's template, not its flex", () => {
+    const columns: LayoutTrackOptions[] = [
+      {
+        id: "left",
+        defaultStop: "open",
+        defaultSize: 300,
+        stops: { closed: 0, rail: 300, open: { min: 300 } },
+      },
+      { id: "middle" },
+      { id: "right" },
+    ];
+    const state = create(dashboard(columns));
+    // From a range to a point at the same size: its flex changes, but a
+    // track is drawn by the grid's template, which doesn't.
+    const railed = setChildStop(state, "left", "rail");
+    const left = (s: LayoutState) => getLayoutRendering(s).nodes.get("left");
+    expect(left(railed)?.flex).not.toBe(left(state)?.flex);
+    expect(moves(state, railed)).toBe(false);
+  });
+
+  it("counts a track added or a cell moved as moving", () => {
+    const state = create();
+    // At 0, but the template has another track, which the browser doesn't
+    // interpolate.
+    const added = reconfigure(
+      state,
+      dashboard([
+        { id: "left" },
+        { id: "middle" },
+        { id: "right" },
+        { id: "extra", defaultStop: "closed", stops: { closed: 0, open: 100 } },
+      ]),
+    );
+    expect(getLayoutRendering(added).nodes.get("extra")?.drawn).toBe(0);
+    expect(moves(state, added)).toBe(true);
+    const grid = dashboard();
+    const swapped = reconfigure(state, {
+      ...grid,
+      children: grid.children.map((cell) =>
+        cell.id === "table"
+          ? { ...cell, column: "middle" }
+          : cell.id === "log"
+            ? { ...cell, column: "left" }
+            : cell,
+      ),
+    });
+    expect(moves(state, swapped)).toBe(true);
+  });
+
+  it("plays a track's change only if it's drawn at another size", () => {
+    const columns: LayoutTrackOptions[] = [
+      { id: "left", defaultStop: "some", stops: { some: 400, more: 800 } },
+      { id: "middle", minSize: 0 },
+      { id: "right", minSize: 0 },
+    ];
+    const state = measure(
+      createLayoutState(
+        parseLayoutOptions({ layout: dashboard(columns), elastic: false }),
+      ),
+      { [COLUMNS]: groupSpace(300), [ROWS]: groupSpace(600) },
+    );
+    const wider = setChildStop(state, "left", "more");
+    const wide = (s: LayoutState) => getLayoutRendering(s).nodes.get("left");
+    // Past the grid's space either way: drawn at all of it.
+    expect(wide(state)?.drawn).toBe(wide(wider)?.drawn);
+    expect(wide(wider)?.size).not.toBe(wide(state)?.size);
+    expect(playsTransition(state, wider)).toBe(false);
+    expect(moves(state, wider)).toBe(false);
   });
 });

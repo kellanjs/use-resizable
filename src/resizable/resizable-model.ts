@@ -803,6 +803,21 @@ export function playsTransition(
   );
 }
 
+/**
+ * Whether going from `before` to `after` changes what the browser is told
+ * to draw, whatever the timing: the element's size or its position.
+ */
+export function moves(before: ResizableState, after: ResizableState): boolean {
+  const was = getResizableRendering(before);
+  const now = getResizableRendering(after);
+  return (
+    was.width?.css !== now.width?.css ||
+    was.height?.css !== now.height?.css ||
+    was.position?.left !== now.position?.left ||
+    was.position?.top !== now.position?.top
+  );
+}
+
 // --- Actions -----------------------------------------------------------------
 // Each takes the current state and returns the next one. Those that check
 // for it return the same object when nothing changes, so the store can skip

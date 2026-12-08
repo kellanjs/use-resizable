@@ -106,6 +106,13 @@ export interface CoreModel<Options, Config, State, Snapshot> {
   /** Whether going from `before` to `after` plays a transition. */
   playsTransition(before: State, after: State): boolean;
   /**
+   * Whether going from `before` to `after` changes what the browser is
+   * told to draw (a size, a position, a child's `flex`, one coming or
+   * going), whatever the timing: a change that doesn't can leave a
+   * transition under way to carry on (see `carriesOn`).
+   */
+  moves(before: State, after: State): boolean;
+  /**
    * `after`, about to animate from `before`, keeping the content as it was
    * (see `heldContent`).
    */
@@ -299,7 +306,16 @@ export function createControllerCore<
     // Marked in the same update as the change, so something going to zero stays
     // visible while it animates. (Nothing animates mid-drag.)
     const timing = after.drag ? null : transitionOf(after);
-    const animates = timing !== null && model.playsTransition(before, after);
+    // Mid-animation, anything it changes in what's drawn restarts the
+    // browser's transitions from where they are (a child going from a
+    // range to a point at the same size, say), so it's a change of its
+    // own, with its own end.
+    const animates =
+      timing !== null &&
+      (model.playsTransition(before, after) ||
+        (before.animating &&
+          before.drag === null &&
+          model.moves(before, after)));
     if (animates) {
       after = startAnimation(model.holdContent(before, after));
       clearTimeout(animationTimer);
@@ -307,6 +323,8 @@ export function createControllerCore<
         () => store.set(endAnimation(store.get())),
         timing.duration + TRANSITION_GRACE,
       );
+    } else if (carriesOn(before, after)) {
+      after = carryOn(before, after);
     } else {
       after = endSuperseded(before, after);
     }
@@ -336,18 +354,51 @@ export function createControllerCore<
   }
 
   /**
-   * A change that doesn't animate, made while another does, ends that one:
-   * its transition is gone from the styles already, so nothing should go on
-   * as if it played (`animating`, held content, deferred measuring). A
-   * change of the same kind (options passed again, a measurement) leaves
-   * it, unless it turned transitions off (`transition: false`, reduced
-   * motion), which ends it there.
+   * A change that doesn't animate, made while another does, ends that one
+   * (unless it moves nothing: see `carriesOn`): its transition is gone from
+   * the styles already, so nothing should go on as if it played
+   * (`animating`, held content, deferred measuring). A change of the same
+   * kind (options passed again, a measurement) leaves it, unless it turned
+   * transitions off (`transition: false`, reduced motion), which ends it
+   * there.
    */
   function endSuperseded(before: State, after: State): State {
     if (!after.animating) return after;
     if (after.animate === before.animate && transitionOf(after)) return after;
     clearTimeout(animationTimer);
     return endAnimation(after);
+  }
+
+  /**
+   * Whether a change that doesn't animate, made while another does, leaves
+   * that one to carry on: it moves nothing the browser draws (a `setSize`
+   * asking for more than there's room for, a child added at 0, a move to
+   * where it is), so every transition under way
+   * runs on to its end untouched, and only if the kind animating is still
+   * on (new options or reduced motion can turn it off). A change that moves
+   * something (a removal, a change whose kind is off) ends it instead: see
+   * `endSuperseded`.
+   */
+  function carriesOn(before: State, after: State): boolean {
+    return (
+      before.animating &&
+      before.drag === null &&
+      after.drag === null &&
+      !model.moves(before, after) &&
+      transitionOf({ ...after, animate: before.animate }) !== null
+    );
+  }
+
+  /**
+   * `after`, carrying on the change animating in `before`: its kind (so its
+   * `transition` and timing variables stay as they are), and its timer,
+   * which ends it when it was always going to. Its content held (set only
+   * as a change begins), what it began from (`fromStops`) and how content
+   * slides are kept, as for any change that doesn't begin one (see
+   * `store`).
+   */
+  function carryOn(before: State, after: State): State {
+    return { ...after, animate: before.animate, animating: true };
   }
 
   /** Follows the user's reduced-motion preference. */

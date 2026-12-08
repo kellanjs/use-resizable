@@ -40,8 +40,10 @@ import { draggedPairs, linesOf, pairsOf } from "./separators.js";
 import { type GroupItem, isStepped } from "./solver.js";
 import {
   type ChildNode,
+  type GridNode,
   type GroupNode,
   type SeparatorPair,
+  type TreeIndex,
   indexTree,
 } from "./tree.js";
 
@@ -546,16 +548,123 @@ export function stopsOf(state: LayoutState): Record<string, string | null> {
 
 /**
  * Whether going from `before` to `after` plays a transition: the change
- * animates and some node's size actually moves.
+ * animates and some node's size actually moves (a grid's track, as it's
+ * drawn: one past its grid's space is drawn smaller).
  */
 export function playsTransition(before: LayoutState, after: LayoutState) {
   const next = getLayoutRendering(after);
   if (!next.transition) return false;
   const previous = getLayoutRendering(before).nodes;
+  const sizeOf = (node: ChildRendering | undefined) =>
+    node?.kind === "track" ? node.drawn : node?.size;
   return [...next.nodes.values()].some((node) => {
-    const was = previous.get(node.id)?.size;
-    return (
-      node.size !== null && was != null && Math.abs(node.size - was) > MIN_MOVE
-    );
+    const now = sizeOf(node);
+    const was = sizeOf(previous.get(node.id));
+    return now != null && was != null && Math.abs(now - was) > MIN_MOVE;
   });
+}
+
+/**
+ * Whether going from `before` to `after` changes what the browser is told
+ * to draw, whatever the timing: some child's `flex`, or a grid track's size
+ * in its template (a child going from a range to a point at the same size
+ * changes its `flex`, which restarts its transition); children in another
+ * order or group, a grid's tracks or cells changing; one added at a size
+ * (not at 0, or inside a group or grid added at 0, whose children aren't
+ * measured yet); or any removed.
+ *
+ * Known limit: any removal counts as moving, even of a child that has
+ * settled at 0 and shows nothing, so it ends a change animating elsewhere.
+ * Its rendering can't tell that from one still closing (its target is 0
+ * either way, and mid-change it may still be on screen). To let a settled
+ * one carry the change on, pass in the sizes shown mid-animation (the
+ * controller's `shownIn`) and count a removed child as moving only if it's
+ * shown at `ZERO` or more.
+ */
+export function moves(before: LayoutState, after: LayoutState): boolean {
+  if (restructured(before, after)) return true;
+  const was = getLayoutRendering(before).nodes;
+  const now = getLayoutRendering(after).nodes;
+  const tree = indexTree(after.config.root);
+  for (const [id, node] of now) {
+    const previous = was.get(id);
+    if (!previous) {
+      if (!atZero(id, now, tree)) return true;
+    } else if (
+      node.kind === "track"
+        ? node.template !== previous.template
+        : node.flex !== previous.flex
+    ) {
+      return true;
+    }
+  }
+  for (const id of was.keys()) if (!now.has(id)) return true;
+  return false;
+}
+
+/**
+ * Whether node `id` is drawn at 0: by its own size, or before it's
+ * measured, by the nearest group or grid around it that's measured (one
+ * added at 0, say).
+ */
+function atZero(
+  id: string,
+  nodes: ReadonlyMap<string, ChildRendering>,
+  tree: TreeIndex,
+): boolean {
+  for (let at: string | undefined = id; at !== undefined;) {
+    const drawn = nodes.get(at)?.drawn;
+    if (drawn != null) return drawn < ZERO;
+    // A track's grid, or a cell's (its tracks' group stands in the grid's
+    // place among its parent's children, so it's not in `parents`' chain).
+    at = tree.gridOf.get(at)?.id ?? tree.parents.get(at)?.id;
+  }
+  return false;
+}
+
+/**
+ * Whether the children both layouts have sit differently in `after`: in
+ * another group, or another order in theirs; or a grid's tracks or cells
+ * changed (its template has another number of tracks, which the browser
+ * doesn't interpolate, or a cell is placed elsewhere). Children only added
+ * or removed are left to `moves`.
+ */
+function restructured(before: LayoutState, after: LayoutState): boolean {
+  if (before.config.root === after.config.root) return false;
+  const was = indexTree(before.config.root);
+  const now = indexTree(after.config.root);
+  const groups = new Map(was.groups.map((group) => [group.id, group]));
+  for (const group of now.groups) {
+    const previous = groups.get(group.id);
+    if (!previous) continue;
+    const ids = group.children.map((child) => child.id);
+    const kept = previous.children
+      .map((child) => child.id)
+      .filter((id) => ids.includes(id));
+    const order = ids.filter((id) => kept.includes(id));
+    if (order.some((id, index) => id !== kept[index])) return true;
+  }
+  for (const [id, parent] of now.parents) {
+    const previous = was.parents.get(id);
+    if (previous && previous.id !== parent.id) return true;
+  }
+  const placement = (grid: GridNode) =>
+    JSON.stringify([
+      grid.columns.children.map((track) => track.id),
+      grid.rows.children.map((track) => track.id),
+      grid.cells.map((cell) => [
+        cell.id,
+        cell.column,
+        cell.columnSpan,
+        cell.row,
+        cell.rowSpan,
+      ]),
+    ]);
+  for (const grid of now.grids) {
+    const previous = was.nodes.get(grid.id);
+    if (previous?.kind === "grid" && placement(previous) !== placement(grid)) {
+      return true;
+    }
+  }
+  return false;
 }

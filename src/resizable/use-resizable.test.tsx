@@ -226,6 +226,82 @@ describe("animating and hiding", () => {
     expect(element().dataset.animating).toBeUndefined();
   });
 
+  it("carries an animation on through a change that moves nothing, with its timing, to its end", () => {
+    setup({
+      ...sidebar,
+      transition: {
+        changes: {
+          stop: { duration: 600, easing: "linear" },
+          size: { duration: 200 },
+        },
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const clip = () => latest.getClipProps({ slide: true });
+      act(() => latest.setStop("closed"));
+      const transition = element().style.transition;
+      expect(transition).toContain("600ms linear");
+      const pinned = clip().style.justifyContent;
+      expect(clip()["data-sliding"]).toBe("");
+      act(() => void vi.advanceTimersByTime(300));
+      // A `size` change to where the close is taking it: nothing moves.
+      act(() => latest.setSize({ width: 0 }));
+      expect(element().style.width).toBe("0px");
+      expect(latest.animating).toBe(true);
+      expect(element().style.transition).toBe(transition);
+      expect(element().style.getPropertyValue("--resizable-duration")).toBe(
+        "600ms",
+      );
+      expect(clip().style.justifyContent).toBe(pinned);
+      expect(clip()["data-sliding"]).toBe("");
+      // It ends when the close was always going to (600ms, and the grace).
+      act(() => void vi.advanceTimersByTime(340));
+      expect(latest.animating).toBe(true);
+      act(() => void vi.advanceTimersByTime(20));
+      expect(latest.animating).toBe(false);
+      expect(element().style.visibility).toBe("hidden");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("carries an animation on through a move to where it is", () => {
+    setup({
+      anchor: "none",
+      width: { defaultSize: 300, stops: { closed: 0, open: { min: 200 } } },
+      height: { defaultSize: 200 },
+      defaultPosition: { x: 100, y: 50 },
+      elastic: false,
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => latest.setStop("closed"));
+      act(() => void vi.advanceTimersByTime(200));
+      act(() => latest.setPosition({ x: 100 }));
+      expect(latest.animating).toBe(true);
+      act(() => void vi.advanceTimersByTime(260));
+      expect(latest.animating).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends an animation on a move somewhere else that doesn't animate", () => {
+    setup({
+      anchor: "none",
+      width: { defaultSize: 300, stops: { closed: 0, open: { min: 200 } } },
+      height: { defaultSize: 200 },
+      defaultPosition: { x: 100, y: 50 },
+      elastic: false,
+      transition: { changes: { position: false } },
+    });
+    act(() => latest.setStop("closed"));
+    expect(latest.animating).toBe(true);
+    act(() => latest.setPosition({ x: 150 }));
+    expect(latest.animating).toBe(false);
+  });
+
   it("animates a close, then hides the element but not its handles", () => {
     setup();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

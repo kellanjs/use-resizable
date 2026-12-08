@@ -57,6 +57,7 @@ import {
 } from "./layout-model.js";
 import {
   getLayoutRendering,
+  moves,
   playsTransition,
   stopsOf,
 } from "./layout-rendering.js";
@@ -227,6 +228,7 @@ export function createLayoutControllerWithState(
       reset: resetToDefaults,
       optionsCause,
       playsTransition,
+      moves,
       // Mid-animation, from where they're shown, not where they're going.
       holdContent: (before, after) =>
         holdContent(before, after, shownIn(before)),

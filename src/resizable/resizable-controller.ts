@@ -69,6 +69,7 @@ import {
   measureOwn,
   moveByKeyboard,
   moveDrag,
+  moves,
   playsTransition,
   setConfig,
   setPosition,
@@ -226,6 +227,7 @@ export function createResizableControllerWithState(
       // Its options have nothing like a layout's children.
       optionsCause: () => "options",
       playsTransition,
+      moves,
       // Mid-animation, from where it's shown, not where it's going.
       holdContent: (before, after) =>
         holdContent(before, after, shownIn(before)),

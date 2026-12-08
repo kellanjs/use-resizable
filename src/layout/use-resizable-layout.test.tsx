@@ -1040,6 +1040,195 @@ describe("useResizableLayout animating and hiding", () => {
   });
 });
 
+describe("useResizableLayout's animation through a change that moves nothing", () => {
+  const closable = (id: string): LayoutElementOptions => ({
+    id,
+    defaultSize: 240,
+    stops: { closed: 0, open: { min: 180 } },
+  });
+  const later = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  const duration = () =>
+    screen.getByTestId("group").style.getPropertyValue("--resizable-duration");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("carries on, with its timing, to the end it always had", async () => {
+    render(
+      <Group
+        layout={row(files, editor)}
+        transition={{
+          changes: {
+            stop: { duration: 600, easing: "linear" },
+            size: { duration: 200 },
+          },
+        }}
+      />,
+    );
+    await report({ files: 600, editor: 600 });
+    act(() => latest.setSize("files", 180));
+    later(250);
+    act(() => latest.setStop("files", "closed"));
+    later(650);
+    // Opening at its least, as it was.
+    act(() => latest.setStop("files", "open"));
+    const transition = screen.getByTestId("files").style.transition;
+    expect(transition).toContain("600ms linear");
+    const flexes = () => ["files", "editor"].map(flex);
+    const targets = flexes();
+    later(300);
+    // More than there's room for, with files at its least: the editor stays
+    // where the opening takes it, and nothing moves.
+    act(() => latest.setSize("editor", 2000));
+    expect(flexes()).toEqual(targets);
+    expect(latest.animating).toBe(true);
+    expect(screen.getByTestId("files").style.transition).toBe(transition);
+    expect(duration()).toBe("600ms");
+    // It ends when the opening was always going to (600ms, and the grace).
+    later(340);
+    expect(latest.animating).toBe(true);
+    later(20);
+    expect(latest.animating).toBe(false);
+  });
+
+  it("carries on through a child added at 0 with children: false, its neighbour's clip pinned as it was", async () => {
+    const options = {
+      layout: row(closable("files"), editor, closable("preview")),
+      transition: { changes: { children: false as const } },
+    };
+    const { rerender } = await setup(options);
+    const clip = (id: string) => latest.getClipProps(id, { slide: true });
+    act(() => latest.setStop("preview", "closed"));
+    later(450);
+    act(() => latest.setStop("preview", "open"));
+    // The last child, opening from 0, slides with its start edge.
+    expect(clip("preview").style.justifyContent).toBe("flex-start");
+    expect(clip("preview")["data-sliding"]).toBe("");
+    later(200);
+    rerender(
+      <Group
+        {...options}
+        layout={row(closable("files"), editor, closable("preview"), {
+          id: "extra",
+          defaultStop: "closed",
+          stops: { closed: 0, open: { min: 180 } },
+        })}
+      />,
+    );
+    expect(latest.getChild("extra")).toMatchObject({ size: 0 });
+    expect(latest.animating).toBe(true);
+    expect(duration()).toBe("400ms");
+    // No longer last, it would pin to its start, and slide with its end:
+    // it keeps the edge it started with.
+    expect(clip("preview").style.justifyContent).toBe("flex-start");
+    expect(clip("preview")["data-sliding"]).toBe("");
+    later(240);
+    expect(latest.animating).toBe(true);
+    later(20);
+    expect(latest.animating).toBe(false);
+    // At rest, by where it sits now: a middle child, at its start.
+    expect(clip("preview")["data-sliding"]).toBeUndefined();
+    expect(clip("preview").style.justifyContent).toBe("flex-start");
+  });
+
+  it("ends at once on a change that moves something without animating", async () => {
+    await setup({ transition: { changes: { size: false } } });
+    act(() => latest.setStop("files", "closed"));
+    later(100);
+    act(() => latest.setSize("editor", 600));
+    expect(latest.animating).toBe(false);
+  });
+
+  it("lets a pane at 0 starting a slide of its own take the edge for where it sits now", async () => {
+    const options = {
+      layout: row(closable("files"), editor, closable("preview")),
+      transition: { changes: { children: false as const } },
+    };
+    const { rerender } = await setup(options);
+    const clip = (id: string) => latest.getClipProps(id, { slide: true });
+    act(() => latest.setStop("preview", "closed"));
+    later(450);
+    act(() => latest.setStop("files", "closed"));
+    rerender(
+      <Group
+        {...options}
+        layout={row(closable("files"), editor, closable("preview"), {
+          id: "extra",
+          defaultStop: "closed",
+          stops: { closed: 0, open: { min: 180 } },
+        })}
+      />,
+    );
+    expect(latest.animating).toBe(true);
+    // Opening from 0, showing nothing yet: a middle child now, it slides
+    // with its end edge.
+    act(() => latest.setStop("preview", "open"));
+    expect(clip("preview")["data-sliding"]).toBe("");
+    expect(clip("preview").style.justifyContent).toBe("flex-end");
+  });
+
+  it("starts afresh on a change of the same kind that moves what's drawn but no size", async () => {
+    const railed: LayoutElementOptions = {
+      id: "files",
+      defaultStop: "open",
+      defaultSize: 240,
+      stops: { closed: 0, rail: 240, open: { min: 240 } },
+    };
+    await setup({
+      layout: row(railed, editor, preview),
+      transition: { changes: { stop: { duration: 600 } } },
+    });
+    act(() => latest.setStop("files", "closed"));
+    later(650);
+    act(() => latest.setStop("files", "open"));
+    later(300);
+    // To a point at the size it's opening to: its flex changes, which
+    // restarts its transition, to end 650ms from now.
+    const before = flex("files");
+    act(() => latest.setStop("files", "rail"));
+    expect(flex("files")).not.toBe(before);
+    later(640);
+    expect(latest.animating).toBe(true);
+    later(20);
+    expect(latest.animating).toBe(false);
+  });
+
+  it("ends at once on a reorder that doesn't animate", async () => {
+    const { rerender } = await setup({
+      transition: { changes: { children: false } },
+    });
+    act(() => latest.setStop("files", "closed"));
+    later(100);
+    rerender(
+      <Group
+        transition={{ changes: { children: false } }}
+        layout={row(files, preview, editor)}
+      />,
+    );
+    expect(latest.animating).toBe(false);
+  });
+
+  it("ends at once when transitions are turned off", async () => {
+    const { rerender } = await setup();
+    act(() => latest.setStop("files", "closed"));
+    later(100);
+    rerender(<Group transition={false} />);
+    expect(latest.animating).toBe(false);
+  });
+
+  it("ends at once when a child is removed", async () => {
+    const { rerender } = await setup();
+    act(() => latest.setStop("files", "closed"));
+    later(100);
+    rerender(<Group layout={row(files, editor)} />);
+    expect(latest.animating).toBe(false);
+  });
+});
+
 describe("useResizableLayout measuring while animating", () => {
   it("sets rounding aside until the change is done, then measures exactly", async () => {
     await setup();

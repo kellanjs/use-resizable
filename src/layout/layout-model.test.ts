@@ -33,6 +33,7 @@ import {
   flexAllocation,
   getLayoutContentRendering,
   getLayoutRendering,
+  moves,
   playsTransition,
 } from "./layout-rendering.js";
 import {
@@ -2718,6 +2719,81 @@ describe("animating and hiding", () => {
   it("doesn't animate measurement", () => {
     const state = create();
     expect(playsTransition(state, measure(state, space(1000)))).toBe(false);
+  });
+
+  it("tells a change that moves what's drawn from one that doesn't, whatever its timing", () => {
+    // Nothing animates, but the close moves things.
+    const still = create({ ...options, transition: false });
+    expect(moves(still, setChildStop(still, "files", "closed"))).toBe(true);
+    const row = (
+      ...children: (LayoutElementOptions | LayoutNestedGroupOptions)[]
+    ) => ({
+      id: "root",
+      direction: "row" as const,
+      children,
+    });
+    const px = (value: number) => ({ value, unit: "px" as const });
+    // More than there's room for, beside files at its least: a new layout,
+    // drawn the same.
+    const least = setChildSize(
+      create({ ...options, layout: row(files, editor) }),
+      "files",
+      px(180),
+    );
+    const asked = setChildSize(least, "editor", px(2000));
+    expect(asked).not.toBe(least);
+    expect(moves(least, asked)).toBe(false);
+    // From a range to a point at the same size: no size changes, but its
+    // flex does, which would restart its transition.
+    const railed = create({
+      ...options,
+      layout: row(
+        {
+          ...files,
+          defaultStop: "open",
+          stops: { closed: 0, rail: 240, open: { min: 240 } },
+        },
+        editor,
+      ),
+    });
+    const rail = setChildStop(railed, "files", "rail");
+    expect(playsTransition(railed, rail)).toBe(false);
+    expect(moves(railed, rail)).toBe(true);
+    // A child added at 0 moves nothing; one removed (maybe still on screen,
+    // mid-change) does.
+    const state = create();
+    const added = reconfigure(state, {
+      ...options,
+      layout: row(files, editor, preview, {
+        id: "extra",
+        defaultStop: "closed",
+        stops: { closed: 0, open: { min: 100 } },
+      }),
+    });
+    expect(getLayoutRendering(added).nodes.get("extra")?.size).toBe(0);
+    expect(moves(state, added)).toBe(false);
+    // So does a group added at 0, its own children not measured yet.
+    const nested = reconfigure(state, {
+      ...options,
+      layout: row(files, editor, preview, {
+        id: "side",
+        direction: "column",
+        defaultStop: "closed",
+        stops: { closed: 0, open: { min: 100 } },
+        children: [{ id: "inner", minSize: 50 }],
+      }),
+    });
+    const drawn = (id: string) =>
+      getLayoutRendering(nested).nodes.get(id)?.drawn;
+    expect(drawn("side")).toBe(0);
+    expect(drawn("inner")).toBeNull();
+    expect(moves(state, nested)).toBe(false);
+    expect(
+      moves(
+        state,
+        reconfigure(state, { ...options, layout: row(files, editor) }),
+      ),
+    ).toBe(true);
   });
 });
 

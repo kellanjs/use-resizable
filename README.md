@@ -2446,6 +2446,14 @@ transition to use instead (a kind turned off stays off). Turning transitions off
 while a change plays (with `transition: false`, or the user asking for reduced
 motion) ends it where it's going.
 
+A change made while another plays starts a transition of its own, from where
+things are drawn. One that doesn't animate (its kind turned off, removing a
+layout child, `restore`) ends the one playing at once. One that moves nothing
+leaves it alone: a `setSize` asking for more than there's room for, say, or a
+layout child added at 0 (a grid's track changes the grid's template, so it
+moves things). The change playing carries on to its end, as the kind of change
+it is, and `animating` stays `true` until then.
+
 **Elastic.** The hook's `elastic` option lets a drag stretch a little past a
 minimum or maximum, with resistance, and spring back on release. It's on by
 default, with `{ distance: 16, tension: 0.8, afterSnap: false }`:
