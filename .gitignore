@@ -28,3 +28,4 @@ lerna-debug.log*
 # Configurations
 .vscode/
 .kiro/
+.claude/
