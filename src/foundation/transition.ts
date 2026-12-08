@@ -48,6 +48,8 @@ export interface TransitionOptions extends Partial<TransitionTiming> {
 
 /** The transition options, resolved. `null` where nothing animates. */
 export interface TransitionConfig {
+  /** `duration` and `easing` as configured, which each kind's timing is based on. */
+  readonly base: TransitionTiming;
   readonly changes: Readonly<Record<ChangeKind, TransitionTiming | null>>;
   readonly reducedMotion: TransitionTiming | null;
 }
@@ -84,6 +86,7 @@ export function parseTransition(
   const timing = (value: Partial<TransitionTiming> | false | undefined) =>
     value === false ? null : withDefaults(base, value);
   return {
+    base,
     changes: Object.fromEntries(
       KINDS.map((kind) => [kind, timing(options.changes?.[kind])]),
     ) as Record<ChangeKind, TransitionTiming | null>,
@@ -102,6 +105,20 @@ export function transitionFor(
 ): TransitionTiming | null {
   if (!config || !kind || !config.changes[kind]) return null;
   return reducedMotion ? config.reducedMotion : config.changes[kind];
+}
+
+/**
+ * The configured transition, whichever change is playing: the base timing, or
+ * with reduced motion, its transition (`null` without one, as with
+ * `transition: false`). For `--resizable-transition-duration` and
+ * `--resizable-transition-easing`.
+ */
+export function configuredTiming(
+  config: TransitionConfig | null,
+  reducedMotion: boolean,
+): TransitionTiming | null {
+  if (!config) return null;
+  return reducedMotion ? config.reducedMotion : config.base;
 }
 
 /** The parts of a model's state that animating works with. */

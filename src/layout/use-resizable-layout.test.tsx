@@ -1243,6 +1243,22 @@ describe("useResizableLayout's animation through a change that moves nothing", (
     rerender(<Group layout={row(files, editor)} />);
     expect(latest.animating).toBe(false);
   });
+
+  it("keeps the configured transition through a removal, which doesn't animate", async () => {
+    const transition = { duration: 300 };
+    const { rerender } = await setup({ transition });
+    const group = screen.getByTestId("group");
+    const durations = () => [
+      group.style.getPropertyValue("--resizable-duration"),
+      group.style.getPropertyValue("--resizable-transition-duration"),
+    ];
+    act(() => latest.setStop("files", "closed"));
+    expect(durations()).toEqual(["300ms", "300ms"]);
+    later(100);
+    rerender(<Group transition={transition} layout={row(files, editor)} />);
+    // The removal's own timing is none; the configured one stays.
+    expect(durations()).toEqual(["0ms", "300ms"]);
+  });
 });
 
 describe("useResizableLayout measuring while animating", () => {
@@ -1380,6 +1396,39 @@ describe("useResizableLayout for crossfades", () => {
     expect(content()).toEqual(["open", "open"]);
     act(() => latest.setStop("files", "open"));
     expect(content()).toEqual(["open", "closed"]);
+  });
+
+  it("puts the configured transition on the group, whichever change is playing", async () => {
+    await setup({
+      transition: { duration: 300, changes: { stop: { duration: 250 } } },
+    });
+    const group = screen.getByTestId("group");
+    const configured = () => [
+      group.style.getPropertyValue("--resizable-transition-duration"),
+      group.style.getPropertyValue("--resizable-transition-easing"),
+    ];
+    expect(configured()).toEqual(["300ms", "cubic-bezier(0.22, 1, 0.36, 1)"]);
+    act(() => latest.setStop("files", "closed"));
+    expect(group.style.getPropertyValue("--resizable-duration")).toBe("250ms");
+    expect(configured()).toEqual(["300ms", "cubic-bezier(0.22, 1, 0.36, 1)"]);
+  });
+
+  it("puts the reduced-motion transition on the group when motion is reduced", async () => {
+    const original = globalThis.matchMedia;
+    globalThis.matchMedia = (() => ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof matchMedia;
+    try {
+      await setup({ transition: { reducedMotion: { duration: 150 } } });
+      const group = screen.getByTestId("group");
+      expect(
+        group.style.getPropertyValue("--resizable-transition-duration"),
+      ).toBe("150ms");
+    } finally {
+      globalThis.matchMedia = original;
+    }
   });
 
   it("puts the latest change's timing on the group", async () => {

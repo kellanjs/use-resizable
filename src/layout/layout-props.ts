@@ -329,7 +329,8 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
           [placed?.transition, templates].filter(Boolean).join(", ") ||
           undefined,
         // Children and their content inherit these.
-        ...(root && timingVariables(rendering.contentTiming)),
+        ...(root &&
+          timingVariables(rendering.contentTiming, rendering.configuredTiming)),
         ...style,
       },
       "data-group": grid.id,
@@ -414,7 +415,8 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
         display: "flex",
         flexDirection: direction,
         // Children and their content inherit these.
-        ...(root && timingVariables(rendering.contentTiming)),
+        ...(root &&
+          timingVariables(rendering.contentTiming, rendering.configuredTiming)),
         ...style,
       },
       "data-group": id,

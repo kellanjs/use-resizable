@@ -260,7 +260,7 @@ export function resizableOf<O extends UseResizableOptions>(
           holding,
           state.fromStops,
         ),
-        ...timingVariables(rendering.contentTiming),
+        ...timingVariables(rendering.contentTiming, rendering.configuredTiming),
         ...style,
       },
       "data-width-stop": view.width?.stop ?? undefined,

@@ -135,13 +135,20 @@ export function laidOutContentSize(
 /**
  * `--resizable-duration` and `--resizable-easing`: the latest change's
  * timing, for content that should move with it (`0ms` when it doesn't
- * animate).
+ * animate). `--resizable-transition-duration` and
+ * `--resizable-transition-easing`: the configured transition, which stays
+ * put through changes, for looks that should ease at the layout's pace
+ * whatever change is playing, and at rest (`0ms` only when no change
+ * can animate: `transition: false`, or reduced motion without its own).
  */
 export function timingVariables(
   timing: TransitionTiming | null,
+  configured: TransitionTiming | null,
 ): CSSProperties {
   return {
     "--resizable-duration": `${timing?.duration ?? 0}ms`,
     "--resizable-easing": timing?.easing ?? "linear",
+    "--resizable-transition-duration": `${configured?.duration ?? 0}ms`,
+    "--resizable-transition-easing": configured?.easing ?? "linear",
   } as CSSProperties;
 }

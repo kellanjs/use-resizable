@@ -728,6 +728,31 @@ describe("useResizable as a sidebar", () => {
     expect(style().getPropertyValue("--resizable-duration")).toBe("400ms");
   });
 
+  it("puts the configured transition on the element, whichever change is playing", () => {
+    setup({
+      ...sidebar,
+      transition: { duration: 300, changes: { stop: { duration: 250 } } },
+    });
+    const style = () => element().style;
+    const configured = () => [
+      style().getPropertyValue("--resizable-transition-duration"),
+      style().getPropertyValue("--resizable-transition-easing"),
+    ];
+    expect(configured()).toEqual(["300ms", "cubic-bezier(0.22, 1, 0.36, 1)"]);
+    act(() => latest.setStop("closed"));
+    expect(style().getPropertyValue("--resizable-duration")).toBe("250ms");
+    expect(configured()).toEqual(["300ms", "cubic-bezier(0.22, 1, 0.36, 1)"]);
+    dragHandle("right", 300, 0, { release: false });
+    expect(configured()).toEqual(["300ms", "cubic-bezier(0.22, 1, 0.36, 1)"]);
+  });
+
+  it("puts 0ms for the configured transition with transition: false", () => {
+    setup({ ...sidebar, transition: false });
+    expect(
+      element().style.getPropertyValue("--resizable-transition-duration"),
+    ).toBe("0ms");
+  });
+
   it("resizes from the keyboard", () => {
     const onChange = vi.fn();
     setup({ ...sidebar, onChange });
@@ -2749,6 +2774,63 @@ describe("useResizable actions made in turn", () => {
       done();
       globalThis.matchMedia = original;
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("useResizable's configured transition with reduced motion", () => {
+  function reduceMotion(matches: boolean) {
+    let changed: (() => void) | null = null;
+    const list = {
+      matches,
+      addEventListener: (_: string, listener: () => void) => {
+        changed = listener;
+      },
+      removeEventListener: () => {},
+    };
+    const original = globalThis.matchMedia;
+    globalThis.matchMedia = (() => list) as unknown as typeof matchMedia;
+    return {
+      set(value: boolean) {
+        list.matches = value;
+        act(() => changed!());
+      },
+      restore: () => void (globalThis.matchMedia = original),
+    };
+  }
+
+  it("is reducedMotion's transition, which can take time", () => {
+    const motion = reduceMotion(true);
+    try {
+      setup({
+        ...sidebar,
+        transition: { reducedMotion: { duration: 150, easing: "linear" } },
+      });
+      const style = () => element().style;
+      expect(style().getPropertyValue("--resizable-transition-duration")).toBe(
+        "150ms",
+      );
+      expect(style().getPropertyValue("--resizable-transition-easing")).toBe(
+        "linear",
+      );
+      motion.set(false);
+      expect(style().getPropertyValue("--resizable-transition-duration")).toBe(
+        "400ms",
+      );
+    } finally {
+      motion.restore();
+    }
+  });
+
+  it("is 0ms without a reducedMotion transition", () => {
+    const motion = reduceMotion(true);
+    try {
+      setup(sidebar);
+      expect(
+        element().style.getPropertyValue("--resizable-transition-duration"),
+      ).toBe("0ms");
+    } finally {
+      motion.restore();
     }
   });
 });

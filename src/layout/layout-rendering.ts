@@ -30,6 +30,7 @@ import {
 import {
   MIN_MOVE,
   type TransitionTiming,
+  configuredTiming,
   transitionFor,
   transitionOf,
 } from "../foundation/transition.js";
@@ -126,6 +127,11 @@ export interface LayoutRendering {
    * doesn't animate): see `--resizable-duration`.
    */
   readonly contentTiming: TransitionTiming | null;
+  /**
+   * The configured transition, whichever change is playing (`null` when
+   * no change can animate): see `--resizable-transition-duration`.
+   */
+  readonly configuredTiming: TransitionTiming | null;
   /** Whether a committed change is still transitioning (not during drags). */
   readonly animating: boolean;
 }
@@ -214,6 +220,7 @@ function deriveRendering(state: LayoutState): LayoutRendering {
     drag ? "drag" : state.animate,
     state.reducedMotion,
   );
+  const configured = configuredTiming(config.transition, state.reducedMotion);
   const timing = drag ? null : transitionOf(state);
   // Both, in step: see `flex` below.
   const transition = timing
@@ -292,6 +299,7 @@ function deriveRendering(state: LayoutState): LayoutRendering {
     transition,
     timing,
     contentTiming,
+    configuredTiming: configured,
     animating,
   };
 }

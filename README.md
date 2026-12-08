@@ -2471,6 +2471,32 @@ the way its release will animate:
 }
 ```
 
+**The configured transition.** Beside them, `--resizable-transition-duration`
+and `--resizable-transition-easing` hold the transition as configured, which
+stays put through changes and at rest: the base `duration` and `easing`, or
+with reduced motion, `reducedMotion`'s transition (`0ms` with reduced motion
+and no transition of its own, and with `transition: false`). They're for looks
+that should ease at the layout's pace whatever change is playing, such as a
+panel's padding or corners that change with what's around it. Timed by
+`--resizable-duration` instead, a look that changes in the same render as a
+change that doesn't animate (removing a child that had space, say) snaps, since
+that change's duration is `0ms`. Put them on something inside the element: the
+element's own `transition` is the library's, set inline, so a transition in a
+class on it is overridden while it animates:
+
+```css
+/* Inside the element, which it inherits the variables from. */
+.panel-inset {
+  transition-property: padding, border-radius;
+  transition-duration: var(--resizable-transition-duration);
+  transition-timing-function: var(--resizable-transition-easing);
+}
+```
+
+Timing given to particular kinds of change (`changes`, below) isn't in them, so
+a kind with its own timing moves at its own pace while these keep the base one.
+For what must match one change exactly (a crossfade), use `--resizable-duration`.
+
 **Transitions.** The default is 400ms of a strong ease-out,
 `cubic-bezier(0.22, 1, 0.36, 1)`: it starts at full speed, so an animation
 carrying on from a drag keeps its motion, then lands softly. `transition: false`
@@ -2530,9 +2556,10 @@ The library sets only what it must, as inline styles:
 - **`useResizable`'s element:** `width` / `height` (and `aspect-ratio` when
   locked), `box-sizing: border-box`, `flex-shrink: 0`, the transition,
   `visibility` while at zero, the `--resizable-content-*` variables (see [The
-  content size](#the-content-size)), and `--resizable-duration` /
-  `--resizable-easing`; a floating one also gets `position: absolute`, `left`
-  and `top`.
+  content size](#the-content-size)), and the timing variables
+  (`--resizable-duration`, `--resizable-easing`,
+  `--resizable-transition-duration`, `--resizable-transition-easing`); a
+  floating one also gets `position: absolute`, `left` and `top`.
 - **`getContentProps`' wrapper:** `width` and `height` (at least the element's
   size, `max(100%, var(--resizable-content-width, 100%))`, or exactly the
   variable while reflowing once keeps it fixed), `flex-shrink: 0`, and
@@ -2545,13 +2572,12 @@ The library sets only what it must, as inline styles:
   `flex-direction: column` when only the height is resized; see [Cover and
   slide](#cover-and-slide)).
 - **A layout's groups:** `display: flex` and the direction, and on the root,
-  `--resizable-duration` / `--resizable-easing`. On each child: `flex`,
-  `min-width` / `min-height: 0`, the transition (of `flex-grow` and
-  `flex-basis`), `visibility` while at zero and the `--resizable-content-*`
-  variables, plus `overflow: hidden` on elements. A child at a stop with a fixed
-  size (a rail, a strip, 0) is that size outright (its `flex-basis`); one in a
-  range takes a share of the space (its `flex-grow`), so the browser fills the
-  group exactly.
+  the timing variables. On each child: `flex`, `min-width` / `min-height: 0`,
+  the transition (of `flex-grow` and `flex-basis`), `visibility` while at zero
+  and the `--resizable-content-*` variables, plus `overflow: hidden` on
+  elements. A child at a stop with a fixed size (a rail, a strip, 0) is that size
+  outright (its `flex-basis`); one in a range takes a share of the space (its
+  `flex-grow`), so the browser fills the group exactly.
 - **A grid:** `display: grid`, `position: relative`, and its templates; its
   cells, `contain: size` and `overflow: hidden`, placed on their tracks; its
   segments and junctions, placed on their lines.
@@ -4319,13 +4345,15 @@ styles in [Styling](#styling).
 Set on a `useResizable` element, and on a layout's root group (the timing) and
 children (the content sizes):
 
-| Variable                     | What it is                                                                                                         |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `--resizable-duration`       | The current change's duration (`0ms` when it doesn't animate; a drag's timing while dragging) ([Motion](#motion)). |
-| `--resizable-easing`         | The current change's easing.                                                                                       |
-| `--resizable-content-width`  | The content width, or `initial` while it's just the size drawn ([The content size](#the-content-size)).            |
-| `--resizable-content-height` | The content height, likewise.                                                                                      |
-| `--resizable-content-size`   | Layout children: the content size along their group's direction.                                                   |
+| Variable                          | What it is                                                                                                                                                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--resizable-duration`            | The current change's duration (`0ms` when it doesn't animate; a drag's timing while dragging) ([Motion](#motion)).                                                                                                        |
+| `--resizable-easing`              | The current change's easing.                                                                                                                                                                                              |
+| `--resizable-transition-duration` | The configured transition's duration, at rest and whichever change is playing: the base one, or reduced motion's (`0ms` with `transition: false`, or reduced motion without a transition of its own) ([Motion](#motion)). |
+| `--resizable-transition-easing`   | The configured transition's easing.                                                                                                                                                                                       |
+| `--resizable-content-width`       | The content width, or `initial` while it's just the size drawn ([The content size](#the-content-size)).                                                                                                                   |
+| `--resizable-content-height`      | The content height, likewise.                                                                                                                                                                                             |
+| `--resizable-content-size`        | Layout children: the content size along their group's direction.                                                                                                                                                          |
 
 The separator in [Building blocks](#a-separator) adds its own `--separator-*`
 variables, which are yours.
