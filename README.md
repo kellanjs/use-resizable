@@ -833,8 +833,7 @@ up](#what-lights-up)).
   point at 0 and open it (see [Replacing a pane](#replacing-a-pane)).
 - **Removing** a child: the others take its space, at once. The stop chosen
   for it and its sizes are remembered, so it comes back as it was, fitted to
-  the space the group has then: one removed while open comes back open, as
-  long as there's room for it. To have it come back as new, call `reset(id)`
+  the space the group has then. To have it come back as new, call `reset(id)`
   once it's removed (see below).
 - **Reordering**: sizes travel with the children.
 
@@ -3872,11 +3871,11 @@ export function Reader() {
   space while the pane is at 0.
 - **Replacing is one change of stops**: `setStops` closes the pane leaving as
   it opens the new one, as one change, with one transition. Adding the new
-  pane at 0 before it is a change of its own (`children`), though nothing
-  moves. Like any change, each is reported to `onChange` and saved if it
-  changed the snapshot (adding a pane new to the layout does). To open the new
-  one at a size of its own, use `change` with its stop and size (see [Several
-  calls as one](#several-calls-as-one-change)).
+  pane at 0 before it is a change of its own (`children`). Like any change,
+  each is reported to `onChange` and saved if it changed the snapshot (adding
+  a pane the layout hasn't seen to a row that's measured does). To open the
+  new one at a size of its own, use `change` with its stop and size (see
+  [Several calls as one](#several-calls-as-one-change)).
 - **Where each pane sits is yours.** Here a new pane comes in after the one
   leaving, so that one slides out where it was. To have the motion run the
   other way (going back through a history, say), put the new pane before it.
