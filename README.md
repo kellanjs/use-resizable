@@ -1772,19 +1772,32 @@ layout.change({
   given a size, in the order `sizes` has them. So a size asked for beats the
   size a child opening remembers. Sizes keep each other: one doesn't take room
   from a child sized before it while anything else can give, so
-  `sizes: { a: 200, b: 400 }` in a row of three gets both. Of two that can't
-  both fit, the later one is kept: it's the [protected
-  child](#6-what-a-call-protects-and-what-a-drag-keeps). A `%` is of its
-  group's space as the change ends.
+  `sizes: { a: 200, b: 400 }` in a row of three gets both. Where they can't all
+  fit, the later ones are kept, the earliest giving first: the last is the
+  [protected child](#6-what-a-call-protects-and-what-a-drag-keeps).
+- **Until they settle.** Then the sizes are made again, with any stop still
+  refused, until that changes nothing: a stop refused at its turn (closing the
+  last open pane before another opens) can move once a size makes room for
+  it, and a `%` is of its group's space as the change ends, even a group
+  sized in the same call.
+- **Its limits.** The children are still changed one at a time, so some
+  batches can't all be kept. Beside a sibling that keeps its size
+  (`keepSize`), the sizes asked for may not be: as drawn, the layout gives
+  that sibling back the size it remembers, and the difference to or from the
+  others. And where the requests conflict (a group sized along with a sibling
+  that leaves it no room for that size), or siblings step down to fit
+  (`yieldTo`) or fill the space (`fill`), the order they're asked in can still
+  change where they end.
 - **A size alone** lands as `setSize`'s does: on the stop that holds it, or the
   nearest one across a gap (a child at a point at 0 opens at it).
 - **A stop and a size for the same child**: the stop decides where it goes, and
   the size is kept within it (its least or its most, if it's outside them; a
   point's size is the point's).
-- **As `setStops`**: one refused at its turn (closing the last open pane before
-  another opens) is tried again after the rest, overflow is judged where they
-  all end, and it's all or nothing. With `refuseOverflow`, a child given a stop
-  must end there, and one given a size mustn't end stepped down.
+- **As `setStops`**: it's all or nothing. One still refused once they've
+  settled refuses them all, and overflow is judged where they all end: with
+  `refuseOverflow`, a child given a stop must end there, and one given a size
+  mustn't end stepped down. An unknown stop throws before anything changes,
+  and nothing happens while a group a child is in hasn't been measured yet.
 - **Its kind** is `stop` if any child is given a stop, else `size`: for
   `transition.changes`, and the `cause` `onChange` is given.
 

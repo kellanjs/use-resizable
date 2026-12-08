@@ -1196,6 +1196,8 @@ interface Adjustment {
   /** `chosen` with the change made to the node, at `index`. */
   next: GroupItem[];
   index: number;
+  /** The siblings `held`, in the order they were sized (see `fitSizes`). */
+  held: number[];
 }
 
 /** An item stepped down to fit, back at the stop chosen for it. */
@@ -1273,7 +1275,11 @@ function planAdjustment(
   const next = chosen.map((item, position) =>
     position === index ? changed : item,
   );
-  return { group, committed, next, index, chosen };
+  const order = [...(held ?? [])].flatMap((sibling) => {
+    const at = group.children.findIndex((child) => child.id === sibling);
+    return at === -1 || at === index ? [] : [at];
+  });
+  return { group, committed, next, index, chosen, held: order };
 }
 
 /**
@@ -1432,7 +1438,13 @@ function applyAdjustment(
   const weights = marked.map((item, position) =>
     position === index || item.keepSize ? 0 : item.size,
   );
-  const fitted = fitSizes(marked, space.available, weights, [index]);
+  const fitted = fitSizes(
+    marked,
+    space.available,
+    weights,
+    [index],
+    planned.held,
+  );
   const after: LayoutState = {
     // Spaced as the sizes it saves are drawn.
     ...respace(
@@ -1537,12 +1549,15 @@ export interface ChildRequest {
  * Stops and sizes for several children at once, as one change (`change`):
  * the children given only a stop move first, then those given a size, in
  * the order given, so a size asked for comes before one a child opening
- * remembers. Sizes keep each other while anything else can give; of two
- * that can't both fit, the later one is kept (each is protected as it's
- * made: see `protectedChild`). A `%` is of its group's space as it ends. A size alone lands as
- * `setChildSize`'s does; with a stop, the stop decides where it goes and
- * the size is kept within it (a point's size is the point's). Otherwise as
- * `setChildStops`: one refused at its turn is tried again after the rest,
+ * remembers; then all again until they settle (see `applyRequests`). Sizes
+ * keep each other while anything else can give; where they can't all fit,
+ * the later ones are kept, the earliest giving first (the last is
+ * protected: see `protectedChild`). Beside a sibling that keeps its size,
+ * they may not all be kept: `keepingSizes` saves its size, and the layout
+ * as drawn gives it back. A `%` is of
+ * its group's space as it ends. A size alone lands as `setChildSize`'s
+ * does; with a stop, the stop decides where it goes and the size is kept
+ * within it (a point's size is the point's). Otherwise as `setChildStops`:
  * overflow is judged where they all end (a child asked for in a group with
  * `refuseOverflow` mustn't end stepped down), and it's all or nothing.
  * `kind` is the change's: `stop` if any child is given one, else `size`.
@@ -1569,14 +1584,17 @@ export function changeChildren(
  * Makes `requests` as one change of `kind` (see `changeChildren`); all or
  * nothing. `name` is the call's, for warnings, or `null` for none.
  *
- * Those with only a stop go first, each refused at its turn tried again
- * once the rest are made. Then those with a size, in order, each keeping
- * the sizes of those before it (`held`) while any other child can give,
- * so they don't take back room from each other; a later one takes it only
- * where both can't fit. Any still refused are tried again; then the sizes
- * once more, in order: a stop that waited for them may have moved them,
- * and a `%` resolves against its group's space as it ends. Nothing happens
- * if a group a request is in hasn't been measured yet.
+ * Checked first: an unknown stop throws, and nothing happens if a group a
+ * request is in hasn't been measured yet. Then in rounds: those with only a
+ * stop (in later rounds, only those still refused), each refused at its
+ * turn tried again once the rest are made; then
+ * those with a size, in order, each keeping the sizes of those before it
+ * (`held`) while any other child can give, so they don't take back room
+ * from each other, and giving before those after it where both can't fit.
+ * Rounds go on until one changes nothing (or `MAX_ROUNDS` more than there
+ * are requests): a stop that waited may free room for a size, a size may
+ * let a waiting stop move, and a `%` resolves against its group's space as
+ * it ends. Anything still refused then refuses the lot.
  */
 function applyRequests(
   state: LayoutState,
@@ -1584,6 +1602,18 @@ function applyRequests(
   kind: ChangeKind,
   name: string | null,
 ): LayoutState {
+  const tree = indexTree(state.config.root);
+  // Each request's group and child (none for no such child: nothing to do).
+  const found = requests.flatMap((request) => {
+    const group = tree.parents.get(request.id);
+    const child = group?.children.find((sibling) => sibling.id === request.id);
+    return group && child ? [{ request, group, child }] : [];
+  });
+  for (const { request, child } of found) {
+    if (request.stop !== undefined) checkStop(child, request.stop);
+  }
+  const { spaces } = withoutDrag(state);
+  if (found.some(({ group }) => !own(spaces, group.id))) return state;
   const stops = requests.filter((request) => request.size === undefined);
   const sizes = requests.filter((request) => request.size !== undefined);
   let next = state;
@@ -1604,7 +1634,7 @@ function applyRequests(
           held,
         );
         if (request.size !== undefined) held.add(request.id);
-        // There already (or no such child): nothing to do.
+        // There already: nothing to do.
         if (!planned) continue;
         if (!own(planned.committed.spaces, planned.group.id)) return null;
         if (isRefused(planned)) {
@@ -1618,13 +1648,19 @@ function applyRequests(
     }
     return [];
   };
-  const first = make(stops);
-  if (!first) return state;
-  const second = make(sizes);
-  if (!second) return state;
-  const refused =
-    first.length + second.length > 0 ? make([...first, ...second]) : [];
-  if (!refused) return state;
+  let refused: ChildRequest[] = [];
+  // Stops made stay made: later rounds try only those still refused.
+  let waitingStops = stops;
+  for (let round = 0; round < requests.length + MAX_ROUNDS; round++) {
+    const from = next;
+    const waiting = make(waitingStops);
+    if (!waiting) return state;
+    waitingStops = waiting;
+    const unsized = make(sizes);
+    if (!unsized) return state;
+    refused = [...waiting, ...unsized];
+    if (sameLayout(from, next)) break;
+  }
   if (refused.length > 0) {
     if (name) {
       warnOnce(
@@ -1633,9 +1669,6 @@ function applyRequests(
     }
     return state;
   }
-  // The sizes again, where everything ends (one refused now stays where it
-  // was).
-  if (sizes.length > 0 && !make(sizes)) return state;
   if (next === state || !overflowsAt(state, next, requests)) return next;
   if (name) {
     warnOnce(
@@ -1644,6 +1677,32 @@ function applyRequests(
   }
   return state;
 }
+
+/**
+ * How many rounds `applyRequests` makes beyond one per request: enough for
+ * a `%` in a group sized in the same call, nested a few deep, to settle.
+ */
+const MAX_ROUNDS = 2;
+
+/** Whether two layouts show every node at the same stop and size. */
+function sameLayout(a: LayoutState, b: LayoutState): boolean {
+  if (a === b) return true;
+  const before = getLayoutRendering(a).nodes;
+  const after = getLayoutRendering(b).nodes;
+  for (const [id, node] of after) {
+    const was = before.get(id);
+    if (!was || was.stop !== node.stop) return false;
+    if (Math.abs((was.size ?? 0) - (node.size ?? 0)) > SAME_SIZE) return false;
+  }
+  return true;
+}
+
+/**
+ * Sizes closer than this many pixels count as the same (`sameLayout`): a
+ * round that settles makes the same sizes again, so only rounding is let
+ * through (any more could hide a `%` crossing a stop).
+ */
+const SAME_SIZE = 1e-6;
 
 /** Where `request` takes its child, from `state` (see `planAdjustment`). */
 function requestTarget(state: LayoutState, request: ChildRequest) {

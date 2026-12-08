@@ -162,6 +162,10 @@ export function distribute(
  * once nothing else can: otherwise, beside siblings that keep their size,
  * they'd share the difference with them, and give back some of what was
  * asked for. Several give in proportion to the sizes they asked for.
+ * Items at `held` (sized earlier in the same call) come between: they give
+ * or take space after the others and before those at `placed`, one at a
+ * time, the first given first, so a size asked for later outranks one asked
+ * for earlier.
  * Within each of those turns, items give by priority (`GroupItem.priority`),
  * the lowest first, each priority down to its minimums before the next.
  * Once any item has a `grow`, extra space goes by those instead of
@@ -173,6 +177,7 @@ export function fitSizes(
   available: number,
   weights: readonly number[],
   placed: readonly number[] = [],
+  held: readonly number[] = [],
 ): GroupItem[] {
   const total = items.reduce((sum, item) => sum + item.size, 0);
   const difference = available - total;
@@ -187,8 +192,14 @@ export function fitSizes(
 
   const others = (weight: (index: number) => number) =>
     items.map((item, index) =>
-      item.fill || placed.includes(index) ? 0 : weight(index),
+      item.fill || placed.includes(index) || held.includes(index)
+        ? 0
+        : weight(index),
     );
+  // Each held item on its own, the first given first.
+  const inTurn = held
+    .filter((index) => !items[index].fill && !placed.includes(index))
+    .map((at) => items.map((_, index) => (index === at ? 1 : 0)));
   const lastOfAll = (weight: (item: GroupItem) => number) =>
     items.map((item, index) =>
       !item.fill && placed.includes(index) ? weight(item) : 0,
@@ -229,12 +240,14 @@ export function fitSizes(
         unkept(() => 1),
         fills("last", () => 1),
         others(() => 1),
+        ...inTurn,
         lastOfAll(() => 1),
       ]
     : [
         fills("any", (item) => item.size),
         ...byPriority(unkept((index) => weights[index])),
         ...byPriority(others(() => 1)),
+        ...inTurn,
         ...byPriority(lastOfAll((item) => item.size)),
       ];
 
