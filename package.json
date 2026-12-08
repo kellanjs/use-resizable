@@ -1,6 +1,6 @@
 {
   "name": "@kellanjs/use-resizable",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Headless React hooks for resizable UI: sidebars, drawers, floating windows, split panes, IDE layouts and grids.",
   "keywords": [
     "react",
