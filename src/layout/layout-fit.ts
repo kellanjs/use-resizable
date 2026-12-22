@@ -25,7 +25,6 @@ import {
   contextOf,
   fallbackSize,
   heldStop,
-  homeIn,
   keptSize,
   reachesDown,
   stopNameOf,
@@ -135,10 +134,7 @@ export function fittedItems(
 
   const items = group.children.map((child): GroupItem => {
     const track = trackOf(state, child, group, reading);
-    // A stop that's no longer configured falls back to home (see `homeIn`).
-    const stop =
-      findStop(track, stopNameOf(state, child, group)) ??
-      homeIn(state, child, group, track);
+    const stop = findStop(track, stopNameOf(state, child, group))!;
     const size =
       own(own(state.places, child.id)?.sizes, stop.name) ??
       newcomers.get(child.id) ??

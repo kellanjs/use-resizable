@@ -47,6 +47,8 @@ describe("parseSize", () => {
     "1e3px",
     "20em",
     "calc(20px)",
+    // More than a number can hold.
+    `${"9".repeat(310)}%`,
   ])("rejects %j", (input) => {
     expect(() => parseSize(input as SizeValue)).toThrow(/Invalid size/);
   });

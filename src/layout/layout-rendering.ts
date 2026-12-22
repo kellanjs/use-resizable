@@ -37,7 +37,7 @@ import {
   transitionOf,
 } from "../foundation/transition.js";
 import type { GroupSpace, LayoutState } from "./layout-config.js";
-import { fallbackSize, homeIn } from "./layout-extents.js";
+import { fallbackSize, homeStop } from "./layout-extents.js";
 import { draggedItems, fittedItems } from "./layout-fit.js";
 import { draggedPairs, linesOf, pairsOf } from "./separators.js";
 import { type GroupItem, isStepped } from "./solver.js";
@@ -260,7 +260,7 @@ function deriveRendering(state: LayoutState): LayoutRendering {
       // drag shows it elsewhere, else the last it was in, else home. Of its
       // own stops: a drag holds a locked child to the one it's at.
       const stops = item.fullTrack ?? item.track;
-      const home = homeIn(state, child, group, stops).name;
+      const home = homeStop(state, child, group);
       const target = openTarget(stops, [known?.stop, known?.lastOpen, home]);
       const previous = own(state.previousStops, child.id) ?? null;
       // From the size it's drawn at, which content is laid out at.
@@ -511,9 +511,14 @@ function unmeasuredChildren(
   return group.children.map((child) => {
     const known = own(state.places, child.id);
     // Without a committed or default stop, which stop the default size lands
-    // in isn't known until the group is measured.
-    const stopName =
-      known?.stop ?? child.defaultStop ?? (isNamed(child) ? null : UNNAMED);
+    // in isn't known until the group is measured. Nor if its committed one is
+    // no longer configured: it goes home (see `stopNameOf`).
+    const chosen = known ? known.stop : child.defaultStop;
+    const stopName = child.stops.some(({ name }) => name === chosen)
+      ? chosen
+      : isNamed(child)
+        ? null
+        : UNNAMED;
     const stop = child.stops.find((candidate) => candidate.name === stopName);
     const remembered = known ? own(known.sizes, known.stop) : undefined;
     // As a grid's track, the same: a point is its size, a remembered size a

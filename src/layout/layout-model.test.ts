@@ -537,6 +537,173 @@ describe("refusing overflow", () => {
     expect(sizes(resetToDefaults(narrow)).b).toBe(300);
   });
 
+  describe("a nested group's home", () => {
+    const options = (
+      extra: Partial<LayoutNestedGroupOptions> = {},
+    ): LayoutOptions => ({
+      layout: {
+        id: "root",
+        direction: "row",
+        children: [
+          {
+            id: "pair",
+            direction: "row",
+            defaultSize: 240,
+            stops: {
+              rail: { size: 36, collapsed: true },
+              compact: 200,
+              expanded: { min: 220, max: 600 },
+            },
+            // 240 is in its expanded range, which its children take to 450.
+            children: [{ id: "x", minSize: 450 }],
+            ...extra,
+          },
+          { id: "b" },
+        ],
+      },
+      elastic: false,
+    });
+    const pair = (state: LayoutState) =>
+      getLayoutRendering(state).nodes.get("pair");
+    const expanded = {
+      stop: "expanded",
+      size: expect.closeTo(450) as number,
+      contentSize: expect.closeTo(450) as number,
+    };
+
+    it("is where its defaultSize lands in its own stops, everywhere", () => {
+      const started = create(options(), 1000);
+      expect(pair(started)).toMatchObject(expanded);
+      expect(pair(resetToDefaults(started, "pair"))).toMatchObject(expanded);
+
+      const railed = create(options({ defaultStop: "rail" }), 1000);
+      // Its content is laid out where a toggle takes it.
+      expect(pair(railed)).toMatchObject({
+        size: 36,
+        contentSize: expanded.contentSize,
+      });
+      expect(pair(setChildStop(railed, "pair", "rail", true))).toMatchObject(
+        expanded,
+      );
+      // And where it goes when its stop is gone.
+      const gone = reconfigure(
+        railed,
+        options({ stops: { compact: 200, expanded: { min: 220, max: 600 } } }),
+      );
+      expect(pair(gone)).toMatchObject(expanded);
+    });
+
+    it("doesn't depend on its children stepping down, or when it's measured", () => {
+      const yielding = options({
+        children: [
+          {
+            id: "x",
+            stops: { small: 100, open: { min: 450, max: 500 } },
+            defaultStop: "open",
+            yieldTo: { open: "small" },
+          },
+          { id: "y" },
+        ],
+      });
+      // With no room for both, `x` steps down, and it has its default size.
+      expect(pair(create(yielding, 300))).toMatchObject({
+        stop: "expanded",
+        size: 240,
+      });
+      const both = layoutAt(yielding, { root: 1000, pair: 450 });
+      const inTurn = measure(create(yielding, 1000), {
+        root: groupSpace(1000),
+        pair: groupSpace(450),
+      });
+      for (const state of [both, inTurn, resetToDefaults(inTurn, "pair")]) {
+        expect(pair(state)?.stop).toBe("expanded");
+      }
+    });
+  });
+
+  it("steps a child down from home when its stop is gone", () => {
+    const options = (stops: Record<string, number>): LayoutOptions => ({
+      layout: {
+        id: "root",
+        direction: "row",
+        children: [
+          {
+            id: "a",
+            defaultSize: 200,
+            stops: { rail: 36, compact: 200, ...stops },
+            yieldTo: { compact: "rail" },
+          },
+          { id: "b", minSize: 300 },
+        ],
+      },
+      elastic: false,
+    });
+    const old = setChildStop(create(options({ old: 100 }), 400), "a", "old");
+    const gone = reconfigure(old, options({}));
+    for (const state of [
+      create(options({}), 400),
+      gone,
+      restoreSnapshot(create(options({}), 400), toSnapshot(old)),
+    ]) {
+      expect(sizes(state)).toMatchObject({ a: 36, b: 364 });
+    }
+    // Not at the stop that's gone before measuring, either.
+    const unmeasured = restoreSnapshot(
+      createLayoutState(parseLayoutOptions(options({}))),
+      toSnapshot(old),
+    );
+    expect(getLayoutRendering(unmeasured).nodes.get("a")?.stop).toBeNull();
+  });
+
+  it("gives an unsized child what's left by a group that yields inside", () => {
+    // Its child needs 450 as it starts, but steps down to leave it at 240.
+    const state = create(
+      {
+        layout: {
+          id: "root",
+          direction: "row",
+          children: [
+            {
+              id: "group",
+              direction: "row",
+              defaultSize: 240,
+              minSize: 200,
+              maxSize: 600,
+              children: [
+                {
+                  id: "x",
+                  stops: { wide: 450, slim: { min: 10, max: 300 } },
+                  defaultStop: "wide",
+                  yieldTo: { wide: "slim" },
+                },
+              ],
+            },
+            { id: "a", defaultSize: 300, minSize: 250 },
+            { id: "b" },
+          ],
+        },
+      },
+      650,
+    );
+    expect(sizes(state)).toMatchObject({ group: 240, a: 300, b: 110 });
+  });
+
+  it("works a deep layout's first sizes out once each", () => {
+    // Doubling at each level, this would take minutes.
+    const nested = (depth: number): LayoutNestedGroupOptions => ({
+      id: `g${depth}`,
+      direction: "row",
+      defaultSize: 240,
+      stops: { rail: 36, compact: 200, expanded: { min: 220, max: 600 } },
+      children: [depth > 0 ? nested(depth - 1) : { id: "leaf" }],
+    });
+    const state = create(
+      { layout: { id: "root", direction: "row", children: [nested(30)] } },
+      1000,
+    );
+    expect(sizes(state).g30).toBe(600);
+  });
+
   it("lays a collapsed group's content out at the size it reopens at", () => {
     const options = (minSize: number, locked = false): LayoutOptions => ({
       layout: {

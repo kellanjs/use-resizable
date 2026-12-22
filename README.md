@@ -466,7 +466,10 @@ inside `open`) is passed over by drags and reached with `setStop("half")`.
 - A track's **home** is where `defaultSize` lands, or without one, its roomiest
   open stop a drag can reach (a maximised `onlyByName` stop isn't one). Failing
   that, the roomiest open stop; with no open stop, the roomiest stop a drag can
-  reach, then the roomiest.
+  reach, then the roomiest. A nested group's is worked out from its own stops,
+  and doesn't move with what its children need: with `defaultSize: 240` in a
+  range they take to 450, it starts there, at 450. (`setSize` and drags land
+  among the sizes it can have now, so 240 may land on a smaller stop.)
 - `defaultSize` is optional when there's a `defaultStop`. A range the track
   hasn't been in then starts at its minimum.
 - `setStop` with a name that isn't one of the stops throws (and is a type

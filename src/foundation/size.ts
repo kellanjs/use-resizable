@@ -95,7 +95,12 @@ export function parseSize(input: SizeValue): Size {
     );
   }
 
-  return { value: Number(number), unit };
+  const value = Number(number);
+  // Too many digits to say.
+  if (!Number.isFinite(value)) {
+    throw new Error(`Invalid size "${input}": expected a finite number.`);
+  }
+  return { value, unit };
 }
 
 /**

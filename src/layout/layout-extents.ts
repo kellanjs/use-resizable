@@ -47,7 +47,8 @@ export function contextOf(state: LayoutState, group: GroupNode): SizeContext {
 
 /**
  * The name of the stop a node is in: its committed one, or for a node not
- * laid out yet, its default stop, or else its home stop.
+ * laid out yet, its default stop, or else its home stop. Always one it has:
+ * if its committed one is no longer configured, it's in its home stop.
  */
 export function stopNameOf(
   state: LayoutState,
@@ -55,42 +56,29 @@ export function stopNameOf(
   parent: GroupNode,
 ): string {
   const known = own(state.places, node.id);
-  if (known) return known.stop;
-  return node.defaultStop ?? homeStop(state, node, parent);
+  if (known && node.stops.some(({ name }) => name === known.stop)) {
+    return known.stop;
+  }
+  return (known ? null : node.defaultStop) ?? homeStop(state, node, parent);
 }
 
 /**
- * A child's home in `track`: where its `defaultSize` lands, or without one,
- * its roomiest open stop (see `homeOf`). Where it starts without a
+ * A child's home: where its `defaultSize` lands, or without one, its
+ * roomiest open stop (see `homeOf`). Where it starts without a
  * `defaultStop`, and where it goes when its stop is no longer configured
- * or a toggle has nowhere better to go.
+ * or a toggle has nowhere better to go. In its own stops, whatever a nested
+ * group's children need: that's as they are now, and home doesn't move as
+ * they do. (It's then shown big enough for them there.)
  */
-export function homeIn(
-  state: LayoutState,
-  node: ChildNode,
-  parent: GroupNode,
-  track: Track,
-): Stop {
-  const size =
-    node.defaultSize && resolveSize(node.defaultSize, contextOf(state, parent));
-  const landed = size == null ? undefined : land(track, size, null).stop;
-  return (
-    (landed == null ? undefined : findStop(track, landed)) ?? homeOf(track)
-  );
-}
-
-/** A child's home (see `homeIn`) in its own track. */
 export function homeStop(
   state: LayoutState,
   node: ChildNode,
   parent: GroupNode,
 ): string {
-  return homeIn(
-    state,
-    node,
-    parent,
-    resolveTrack(node, contextOf(state, parent)),
-  ).name;
+  const context = contextOf(state, parent);
+  const track = ownTrack(node, context);
+  const size = node.defaultSize && resolveSize(node.defaultSize, context);
+  return size == null ? homeOf(track).name : land(track, size, null).stop;
 }
 
 /** The size a node takes in a range stop it hasn't been in yet. */
@@ -127,9 +115,7 @@ export function extentOf(
 
   if (axis === parent.axis) {
     const track = ownTrack(node, contextOf(state, parent));
-    const stop =
-      findStop(track, stopFor(state, node, parent, reading)) ??
-      homeIn(state, node, parent, track);
+    const stop = findStop(track, stopFor(state, node, parent, reading))!;
     // A node at a point is exactly that size: one its options make a
     // point (a range of `%`s is one only in no space at all, where it
     // still can't be smaller than its children need).
