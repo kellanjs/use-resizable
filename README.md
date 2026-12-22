@@ -8,6 +8,8 @@ and every pixel of styling; the library owns sizes, limits, snapping, dragging,
 keyboard control and persistence.
 
 - React 18 or later; for its types, TypeScript 5.4 or later.
+- Chrome or Edge 90, Firefox 81 or Safari 16, or later (it clips with
+  `overflow: clip`; in older ones, covered content shows past its element).
 - No CSS to import and no wrapper components: every element is yours.
 
 ```sh
@@ -586,8 +588,9 @@ export function Box() {
   drawer](#bottom-drawer)). It's set as a change to zero begins, so move it with
   the change's timing (`--resizable-duration`, `--resizable-easing`), or it
   jumps out before the element closes.
-- Don't put `overflow: hidden` on the element: it would clip handles that hang
-  over its edge. Clip an inner wrapper instead (see [Pitfalls](#pitfalls)).
+- Don't clip the element itself (`overflow: clip` or `hidden`): it would cut off
+  handles that hang over its edge. Clip an inner wrapper instead (see
+  [Pitfalls](#pitfalls)).
 - [A handle](#a-handle) in Building blocks is the same placement as plain CSS.
 
 ### A sidebar or a drawer
@@ -2312,6 +2315,15 @@ child's stop and its size in each range. Layouts save every child they've laid
 out, removed ones included, so a removed child comes back at its old size even
 after a reload. Stepping down isn't saved (a child's chosen stop is).
 
+Saved state can be older than your code:
+
+- **A stop you've since removed or renamed:** what was saved at it goes to its
+  home, where `defaultSize` lands ([Moving between
+  stops](#moving-between-stops)), not to `defaultStop`.
+- **An earlier version of the library:** when a release changes what a snapshot
+  holds, those saved before are ignored, and it starts from the defaults (0.3.0
+  did, for both hooks).
+
 `persist` takes `key`, `storage` and `sync`: see [Persist
 options](#persist-options).
 
@@ -2967,7 +2979,7 @@ export function SidebarWithRail() {
         className="relative bg-slate-100 shadow-[1px_0_0_var(--color-slate-300)]"
       >
         {/* Clips the content, leaving the handle outside it. */}
-        <div className="h-full overflow-hidden">
+        <div className="h-full overflow-clip">
           <button
             onClick={() => sidebar.toggle("rail")}
             aria-expanded={sidebar.width.stop === "open"}
@@ -5034,10 +5046,11 @@ exported yet: outside React, you apply the sizes yourself.
 ## Pitfalls
 
 - **Clipped handles.** Handles usually hang half outside the element. An element
-  with `overflow: hidden` clips them, leaving a sliver to grab. Put
-  `overflow: hidden` on an inner wrapper instead. (Layout elements already clip
-  their content; groups deliberately don't, so separators near their edges stay
-  grabbable.)
+  that clips cuts them off, leaving a sliver to grab. Clip an inner wrapper
+  instead, with `overflow: clip` (or `getClipProps()`): browsers scroll one
+  that's `hidden` to show a focused control, and leave it scrolled.
+  (Layout elements already clip their content; groups deliberately don't, so
+  separators near their edges stay grabbable.)
 - **Controls inside the content wrapper or the clip layer.** Handles, separators
   and junctions go beside `getContentProps`' wrapper, not in it: it's laid out
   at the content size, and while its size is fixed it's what they'd be
