@@ -205,7 +205,7 @@ describe("clipStyle", () => {
     expect(clipStyle({ horizontal: "right", vertical: null })).toEqual({
       position: "absolute",
       inset: 0,
-      overflow: "hidden",
+      overflow: "clip",
       display: "flex",
       flexDirection: undefined,
       justifyContent: "right",

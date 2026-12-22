@@ -1095,7 +1095,7 @@ export function Dashboard() {
   `position: relative`), at no cost through drags and animations: give it a
   size, and it's centred there. Other junctions you place yourself (see
   [Junctions](#junctions)).
-- **Cells clip.** Cells get `contain: size` and `overflow: hidden`: they're as
+- **Cells clip.** Cells get `contain: size` and `overflow: clip`: they're as
   big as their tracks whatever's in them (content larger than a cell spanning
   tracks would otherwise widen the lines between them).
 - **Where a grid goes.** A grid can be the layout's root, or a child of a group,
@@ -1963,6 +1963,19 @@ export function Drawer() {
   the change's timing (see [Motion](#motion)), runs alongside. It's about size,
   not stops: pulling a drawer out of an elastic 0 clears it as soon as it
   stretches, so the content fades in as it's pulled.
+- **Focus outlines** drawn outside a control are cut off where it's at the
+  layer's edge (the one button in a rail, say): the same goes for shadows, and
+  for a layout's elements, which clip too. Leave room for them with padding
+  inside the content wrapper, or draw them inside the control, with a negative
+  `outline-offset`. Or let them show past the edge, with
+  `getClipProps({ style: { overflowClipMargin: "4px" } })` (the outline's width
+  and offset): a sliver of the content then shows there too as it's covered.
+  Safari doesn't support that one, and still cuts them off.
+- **Covered controls can still be focused.** Tabbing reaches a control that's
+  covered at a rail, where it can't be seen (the layer doesn't scroll to it: it
+  would show the wrong part of the content, and stay there). Make what's covered
+  `inert`, as in [Crossfading a rail](#crossfading-a-rail). At 0 it's hidden,
+  so it can't be reached (unless `hideAtZero` is `false`).
 - **Backgrounds and borders** that should travel with the content go on the
   content wrapper (or inside it), not the element, or they stay behind.
 - **Covering** pins the content to the anchored edge. A centre anchor pins it to
@@ -2273,7 +2286,7 @@ export function SlowEditor() {
   `data-*` follow the drag as usual.
 - **A layout's elements clip their content.** A `useResizable` element doesn't
   (its handles often hang over its edge): clip a layer inside it
-  (`overflow: hidden`, or `getClipProps()`) where content shouldn't show past
+  (`overflow: clip`, or `getClipProps()`) where content shouldn't show past
   it.
 - **Only its own content.** `useResizable` keeps its own element's content
   still, not its neighbours': a main area beside a sidebar reflows as the
@@ -2656,19 +2669,20 @@ The library sets only what it must, as inline styles:
   once](#reflowing-once)); for `useResizable`, only along the dimensions it
   resizes.
 - **`getClipProps`' layer:** `position: absolute`, `inset: 0`,
-  `overflow: hidden`, and the flexbox that pins the content wrapper
+  `overflow: clip`, and the flexbox that pins the content wrapper
   (`display: flex`, `justify-content`, `align-items`, and
   `flex-direction: column` when only the height is resized; see [Cover and
   slide](#cover-and-slide)).
 - **A layout's groups:** `display: flex` and the direction, and on the root,
   the timing variables. On each child: `flex`, `min-width` / `min-height: 0`,
   the transition (of `flex-grow` and `flex-basis`), `visibility` while at zero
-  and the `--resizable-content-*` variables, plus `overflow: hidden` on
-  elements. A child at a stop with a fixed size (a rail, a strip, 0) is that size
+  and the `--resizable-content-*` variables, plus `overflow: clip` on elements
+  (not `hidden`, which browsers scroll to show a focused control: give one that
+  should scroll `style: { overflow: "auto" }`, or scroll a wrapper inside it). A child at a stop with a fixed size (a rail, a strip, 0) is that size
   outright (its `flex-basis`); one in a range takes a share of the space (its
   `flex-grow`), so the browser fills the group exactly.
 - **A grid:** `display: grid`, `position: relative`, and its templates; its
-  cells, `contain: size` and `overflow: hidden`, placed on their tracks; its
+  cells, `contain: size` and `overflow: clip`, placed on their tracks; its
   segments and junctions, placed on their lines.
 - **Handles, the move handle, separators and junctions:** `touch-action: none`
   and the `cursor` (`ew-resize` / `ns-resize` on edge handles, `nwse-resize` /

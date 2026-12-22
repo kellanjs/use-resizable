@@ -155,6 +155,14 @@ export interface ClipPins {
 }
 
 /**
+ * How the library clips content to its element. Not `hidden`, which makes a
+ * scroll container: a browser scrolls one to show a control in it that's
+ * focused while covered, and it stays scrolled, out of the place its content
+ * is pinned at. (With `clip`, `overflow-clip-margin` works too.)
+ */
+export const CLIPPED = "clip";
+
+/**
  * The style of a clip layer: filling its element (which must be what it's
  * positioned against), clipping, and pinning the content wrapper with
  * flexbox. A row, pinned across by `justify-content` (`left` and `right`
@@ -172,7 +180,7 @@ export function clipStyle(pins: ClipPins): CSSProperties {
   return {
     position: "absolute",
     inset: 0,
-    overflow: "hidden",
+    overflow: CLIPPED,
     display: "flex",
     flexDirection: column ? "column" : undefined,
     justifyContent: column

@@ -11,7 +11,7 @@ import {
   stopName,
   valueText,
 } from "../foundation/aria.js";
-import { type ClipPins, clipStyle } from "../foundation/clip.js";
+import { CLIPPED, type ClipPins, clipStyle } from "../foundation/clip.js";
 import { holdsContent } from "../foundation/held-content.js";
 import { own } from "../foundation/own.js";
 import {
@@ -473,7 +473,7 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
         return {
           ref: forReact(controller.elementRef(id)),
           id: domId(id),
-          style: { ...cellStyle(node), overflow: "hidden", ...style },
+          style: { ...cellStyle(node), overflow: CLIPPED, ...style },
           "data-element": id,
           // Its stops are its tracks'.
           "data-stop": undefined,
@@ -493,7 +493,7 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
         id: domId(id),
         // Elements clip their content; groups don't, so a separator's hit
         // area near a group's edge isn't cut off.
-        style: { ...childStyle(id), overflow: "hidden", ...style },
+        style: { ...childStyle(id), overflow: CLIPPED, ...style },
         "data-element": id,
         "data-stop": stopName(child?.stop) ?? undefined,
         "data-zero": zero(id),

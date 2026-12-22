@@ -184,7 +184,7 @@ export interface Resizable extends ResizableView {
    * the size it was laid out at; and with `reflow: "once"`, through a drag at
    * the size it had, and through an animated change at the larger of its sizes
    * before and after, until it's over. Clip a layer inside the element
-   * (`overflow: hidden`) where content larger than it shouldn't show: clipping
+   * (`overflow: clip`) where content larger than it shouldn't show: clipping
    * the element itself would clip handles that hang over its edge.
    */
   getContentProps(options?: PropsOptions): ResizableContentProps;

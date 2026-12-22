@@ -2343,7 +2343,7 @@ describe("getClipProps", () => {
     expect(clip().style).toMatchObject({
       position: "absolute",
       inset: 0,
-      overflow: "hidden",
+      overflow: "clip",
       display: "flex",
       justifyContent: "left",
     });
