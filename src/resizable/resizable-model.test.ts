@@ -1577,7 +1577,10 @@ describe("positioned (anchor: none)", () => {
       width: { defaultSize: 300, maxSize: 2000 },
     });
     // From x=100 the right edge reaches 1000: elastic or not, 900 at most.
-    expect(widthOf(drag(confined, "right", 2000, 0, element))).toBe(900);
+    const stretched = drag(confined, "right", 2000, 0, element);
+    expect(widthOf(stretched)).toBe(900);
+    // Its content with it, not at the stretch it was kept from.
+    expect(getResizableRendering(stretched).width?.contentSize).toBe(900);
     // Its own maximum still gives a little.
     const capped = create({ ...floating, confine: "container", elastic: true });
     expect(widthOf(drag(capped, "right", 300, 0, element))).toBeGreaterThan(
@@ -1941,6 +1944,41 @@ describe("grabbing mid-change", () => {
       const grabbed = startDrag(widening(), target, shown, { x: 0, y: 0 });
       expect(getResizableRendering(grabbed).width?.size).toBe(250);
       expect(getResizableRendering(endDrag(grabbed)).width?.size).toBe(400);
+    }
+  });
+
+  it("lays its content out at the size it's shown at an open stop", () => {
+    const grabbed = startDrag(widening(), "bottom", shown, { x: 0, y: 0 });
+    expect(getResizableRendering(grabbed).width).toMatchObject({
+      size: 250,
+      contentSize: 250,
+    });
+  });
+
+  it("keeps a collapsed one's content at its open size, or the size shown", () => {
+    const railed = create({
+      ...floating,
+      width: {
+        defaultStop: "open",
+        stops: { rail: { size: 50, collapsed: true }, open: 400 },
+      },
+    });
+    const closing = startAnimation(setStop(railed, ["width"], "rail"));
+    for (const [width, contentSize] of [
+      [250, 400],
+      // Shown bigger than it opens (a spring overshooting, say).
+      [420, 420],
+    ]) {
+      const grabbed = startDrag(
+        closing,
+        "bottom",
+        { width, height: 100 },
+        { x: 0, y: 0 },
+      );
+      expect(getResizableRendering(grabbed).width).toMatchObject({
+        size: width,
+        contentSize,
+      });
     }
   });
 

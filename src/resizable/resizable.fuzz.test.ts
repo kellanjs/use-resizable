@@ -2,7 +2,7 @@ import { describe, it } from "vitest";
 
 import { type Random, ensure, forEachCase } from "../../testing/fuzz.js";
 import type { Edge, HandleEdge } from "../foundation/handle.js";
-import { findStop } from "../foundation/stops.js";
+import { findStop, isOpenStop } from "../foundation/stops.js";
 import {
   type ResizableOptions,
   type ResizableState,
@@ -196,7 +196,8 @@ const same = (a: Shown, b: Shown) =>
  * The rules an element keeps: each dimension within its stop (`slack` past
  * it while a drag stretches, more for a height that follows a ratio),
  * never negative; a locked ratio holds; a confined element stays inside
- * its container (unless its minimum is bigger).
+ * its container (unless its minimum is bigger); its content is laid out at
+ * the size drawn at an open stop, and never smaller than it.
  */
 function checkElement(
   state: ResizableState,
@@ -205,6 +206,20 @@ function checkElement(
 ) {
   const row = shown(state);
   const ratio = state.config.aspect?.ratio;
+  const rendering = getResizableRendering(state);
+  for (const key of ["width", "height"] as const) {
+    const drawn = rendering[key];
+    const config = state.config[key] ?? state.config.width;
+    if (!drawn || drawn.size === null || !config) continue;
+    const content = drawn.contentSize ?? NaN;
+    ensure(
+      isOpenStop(config, drawn.stop)
+        ? Math.abs(content - drawn.size) <= NEAR
+        : content >= drawn.size - NEAR,
+      () =>
+        `${key}'s content is ${content.toFixed(2)} at ${drawn.stop}, drawn at ${drawn.size!.toFixed(2)}: ${describeShown(row)}`,
+    );
+  }
   for (const key of ["width", "height"] as const) {
     const size = row[key];
     if (!size) continue;

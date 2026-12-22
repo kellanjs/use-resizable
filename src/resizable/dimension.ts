@@ -211,7 +211,9 @@ function resting(
  * Derives what to render. `context` is `null` before the first measurement,
  * in which case the specs are handed to the browser as CSS, with limits
  * from outside it (`bounds` once measured) as sizes (`before`), applied as
- * once measured: a range's with its own, a point's maximums only.
+ * once measured: a range's with its own, a point's maximums only. `drawnAt`
+ * gives the size it's drawn at where that isn't the one it lands on (kept
+ * in its container, say), which its content follows.
  */
 export function renderDimension(
   config: DimensionConfig,
@@ -223,6 +225,7 @@ export function renderDimension(
   elastic: Elastic | null,
   bounds?: Limits,
   before?: { readonly min: readonly Size[]; readonly max: readonly Size[] },
+  drawnAt: (landed: Landing, track: Track) => number = ({ size }) => size,
 ): DimensionRendering {
   if (!context) {
     const stop = state.stop ?? (isNamed(config) ? null : UNNAMED);
@@ -258,7 +261,7 @@ export function renderDimension(
 
   const track = resolveTrack(config, context, bounds);
   const rest = resting(config, state, track, context);
-  const { size, stop } = drag
+  const landed = drag
     ? land(
         track,
         drag.from + drag.growth,
@@ -267,6 +270,8 @@ export function renderDimension(
         drag.reached ?? rest.stop,
       )
     : rest;
+  const { stop } = landed;
+  const size = drawnAt(landed, track);
   // Its home stop, with `null` (where `defaultSize` lands) worked out.
   const home =
     homeStop(config, track) ??

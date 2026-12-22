@@ -369,20 +369,15 @@ function dimensionRenderingOf(
   const current = state[dimension];
   if (!config || !current) return null;
   // Not resized by the drag, but grabbed mid-change: where it was shown.
-  const frozen = state.drag?.frozen?.[dimension];
-  if (frozen !== undefined && !dragFor(state, dimension)) {
-    const resting = renderDimension(
-      config,
-      current,
-      state.previousStops[dimension] ?? null,
-      contextFor(state, dimension),
-      null,
-      state.config.elastic,
-      boundsFor(state, dimension, target, rect),
-    );
-    return { ...resting, size: frozen, css: `${frozen}px` };
-  }
-  const rendering = renderDimension(
+  const frozen = dragFor(state, dimension)
+    ? undefined
+    : state.drag?.frozen?.[dimension];
+  // An elastic stretch goes past the element's own limits, but a confined
+  // element's container doesn't give: it stays inside even mid-stretch
+  // (unless its resolved minimum is bigger: by default, with `wins:
+  // "min"`, a minimum wins over the room).
+  const room = roomFor(state, dimension, target, rect);
+  return renderDimension(
     config,
     current,
     state.previousStops[dimension] ?? null,
@@ -391,21 +386,9 @@ function dimensionRenderingOf(
     state.config.elastic,
     boundsFor(state, dimension, target, rect),
     ratioLimitsBefore(state, dimension),
+    ({ size, stop }, track) =>
+      frozen ?? Math.min(size, Math.max(room, findStop(track, stop)?.min ?? 0)),
   );
-  // An elastic stretch goes past the element's own limits, but a confined
-  // element's container doesn't give: it stays inside even mid-stretch
-  // (unless its resolved minimum is bigger: by default, with `wins:
-  // "min"`, a minimum wins over the room).
-  const room = roomFor(state, dimension, target, rect);
-  if (rendering.size === null || rendering.size <= room) return rendering;
-  const own =
-    rendering.track &&
-    rendering.stop !== null &&
-    findStop(rendering.track, rendering.stop);
-  const size = Math.max(room, own ? own.min : 0);
-  return size >= rendering.size
-    ? rendering
-    : { ...rendering, size, css: `${size}px` };
 }
 
 /**
