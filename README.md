@@ -2725,6 +2725,17 @@ aside[data-width-stop="rail"] .label {
 }
 ```
 
+`data-dragging` and `data-animating` are on the layout's root group too (or the
+`useResizable` element), so some rules make the browser style everything inside
+it again as a drag or an animation starts and ends, which a big page shows:
+
+- a rule for anything inside one (`[data-dragging] *`), as Tailwind's
+  `group-data-dragging:` is, even for a `group` on the separator. Style the
+  handle or separator itself (`data-dragging:`), or name what's inside it
+  (`[data-dragging] .line`);
+- an inherited property (`color`, `cursor`) set on the root group or the
+  element by one.
+
 ### Cursors
 
 During a drag the handle's cursor shows wherever the pointer goes, so it doesn't
