@@ -83,7 +83,6 @@ export interface CoreState extends AnimatedState, StopHistory {
   readonly config: AnimatedState["config"] & {
     readonly disabled: boolean;
     readonly dragThreshold: number;
-    readonly cursor: boolean;
   };
   /** The drag in progress, or `null`. */
   readonly drag: object | null;
@@ -182,7 +181,6 @@ export interface ControllerCore<Options, State, Snapshot, Grab> {
   drag(
     event: PointerEvent,
     session: {
-      cursor: string;
       start: (state: State) => State;
       grabbed: (state: State) => Grab;
     },
@@ -586,7 +584,7 @@ export function createControllerCore<
     setOptions: (next) => inTurn(() => now.setOptions(next)),
     act: (action) => inTurn(() => action(now)),
 
-    drag(event, { cursor, start, grabbed }) {
+    drag(event, { start, grabbed }) {
       const state = store.get();
       if (state.config.disabled) {
         ignorePress(event);
@@ -610,7 +608,6 @@ export function createControllerCore<
 
       const stop = startDragSession(event, event.currentTarget as HTMLElement, {
         threshold: state.config.dragThreshold,
-        cursor: state.config.cursor ? cursor : null,
         // Each in a turn of its own, the session finished in it too: a
         // change asked for meanwhile (by a subscriber, or `onDragStart`)
         // is made after, and so, if the drag's still live, drops it

@@ -33,7 +33,11 @@ import {
   segmentsOf,
   templateOf,
 } from "./grid-lines.js";
-import type { LayoutOptions, LayoutState } from "./layout-config.js";
+import {
+  type LayoutOptions,
+  type LayoutState,
+  isSeparatorDisabled,
+} from "./layout-config.js";
 import { defaultAnchor } from "./layout-content.js";
 import {
   type LayoutControllerWithState,
@@ -737,8 +741,17 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
         "aria-hidden": true,
         style: {
           touchAction: "none",
+          // The way a press moves it: not by its disabled separators.
           cursor:
-            moves && config.cursor ? dragCursor(layout, pairs) : undefined,
+            moves && config.cursor
+              ? dragCursor(
+                  layout,
+                  pairs.filter(
+                    (pair) =>
+                      !isSeparatorDisabled(config, pair.before, pair.after),
+                  ),
+                )
+              : undefined,
           // In a grid, on its lines' crossing.
           ...crossingStyle(pairs),
           ...style,

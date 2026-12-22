@@ -54,10 +54,8 @@ export interface CommonOptions {
   reflow?: Reflow;
   /**
    * Set the resize cursors: on handles and separators (`cursor` in their
-   * styles), and across the whole page while dragging, so it doesn't
-   * flicker as the pointer outruns the handle. Default `true`; `false`
-   * leaves cursors to your CSS (text selection is still blocked while
-   * dragging).
+   * styles). Default `true`; `false` leaves them to your CSS. Either way,
+   * the handle's cursor stays through a drag, wherever the pointer goes.
    */
   cursor?: boolean;
   /**

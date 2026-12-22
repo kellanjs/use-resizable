@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 function setup(
-  options: Pick<DragSessionOptions, "threshold" | "cursor"> = {},
+  options: Pick<DragSessionOptions, "threshold"> = {},
   x = 100,
   y = 100,
 ) {
@@ -184,17 +184,39 @@ describe("startDragSession", () => {
     expect(frames.pending).toBe(0);
   });
 
-  it("locks the cursor while dragging", () => {
-    setup({ cursor: "col-resize" });
-    const lockStyle = () =>
-      [...document.head.querySelectorAll("style")].find((style) =>
-        style.textContent?.includes("col-resize"),
-      );
+  describe("the page's cursor", () => {
+    const sheets = () =>
+      [...document.querySelectorAll("style")].map((style) => style.textContent);
+    const inBrowserBy = (vendor: string) =>
+      vi.spyOn(navigator, "vendor", "get").mockReturnValue(vendor);
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
 
-    expect(lockStyle()).toBeUndefined();
-    pointer(window, "pointermove", { x: 140 });
-    expect(lockStyle()).toBeDefined();
-    pointer(window, "pointerup");
-    expect(lockStyle()).toBeUndefined();
+    it("in WebKit, is the handle's own while dragging", () => {
+      inBrowserBy("Apple Computer, Inc.");
+      setup();
+      handle.style.cursor = "col-resize";
+      expect(sheets()).toEqual([]);
+      pointer(window, "pointermove", { x: 140 });
+      expect(sheets()).toEqual([
+        expect.stringMatching(/cursor: col-resize.*user-select: none/),
+      ]);
+      pointer(window, "pointerup");
+      expect(sheets()).toEqual([]);
+    });
+
+    it.each(["Google Inc.", ""])(
+      "elsewhere (vendor %j), is left to the captured pointer",
+      (vendor) => {
+        inBrowserBy(vendor);
+        const page = document.documentElement.outerHTML;
+        setup();
+        pointer(window, "pointermove", { x: 140 });
+        // Nothing on the page changes, so nothing is styled again.
+        expect(handle.hasPointerCapture(1)).toBe(true);
+        expect(document.documentElement.outerHTML).toBe(page);
+      },
+    );
   });
 });

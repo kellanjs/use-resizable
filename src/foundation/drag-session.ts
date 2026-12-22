@@ -12,16 +12,11 @@
  * - It ends on `pointerup`, or if the browser takes the pointer away
  *   (`pointercancel`, lost capture, window blur). Escape cancels it.
  */
-import { lockCursor } from "./cursor-lock.js";
+import { holdCursor } from "./cursor-lock.js";
 
 export interface DragSessionOptions {
   /** Distance in pixels the pointer must travel before the drag starts. */
   threshold?: number;
-  /**
-   * Cursor to show everywhere while dragging, or `null` to leave cursors
-   * be (text selection is blocked either way).
-   */
-  cursor?: string | null;
   /** The pointer has crossed the threshold; the drag is now live. */
   onStart?(): void;
   /** The pointer is now `dx`, `dy` pixels from where it went down. */
@@ -68,7 +63,7 @@ export function startDragSession(
   // Stops the browser from starting a text selection or a native drag.
   down.preventDefault();
 
-  const { threshold = 0, cursor } = options;
+  const { threshold = 0 } = options;
   const { pointerId, clientX: startX, clientY: startY } = down;
   const view = handle.ownerDocument.defaultView ?? window;
 
@@ -79,7 +74,8 @@ export function startDragSession(
   let frame: number | null = null;
   let unlockCursor: (() => void) | null = null;
 
-  // Capture keeps events coming even when the pointer leaves the window.
+  // Capture keeps events coming even when the pointer leaves the window, and
+  // the handle's cursor showing wherever it goes (see `holdCursor`).
   // Listeners go on the window, which captured events still bubble to, so the
   // session also works where capture is unavailable.
   try {
@@ -103,7 +99,7 @@ export function startDragSession(
     if (!started) {
       if (Math.hypot(dx, dy) < threshold) return;
       started = true;
-      unlockCursor = lockCursor(cursor ?? null);
+      unlockCursor = holdCursor(handle);
       options.onStart?.();
       // Its start can end it (the app dropping the drag at once).
       if (stopped) return;

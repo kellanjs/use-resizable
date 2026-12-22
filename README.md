@@ -2727,11 +2727,16 @@ aside[data-width-stop="rail"] .label {
 
 ### Cursors
 
-During a drag the cursor is locked to the resize cursor across the whole page,
-so it doesn't flicker as the pointer outruns the handle, and text can't be
-selected. To set cursors yourself, pass `cursor: false`: no `cursor` in the
-styles of handles, separators and junctions, and none across the page while
-dragging (text selection is still blocked).
+During a drag the handle's cursor shows wherever the pointer goes, so it doesn't
+flicker as the pointer outruns the handle, and text can't be selected. To set
+cursors yourself, pass `cursor: false`: no `cursor` in the styles of handles,
+separators and junctions, and yours stays through a drag the same way (one for
+`:active` too).
+
+Browsers do this themselves, as the handle has the pointer captured. All but
+Safari (and browsers on iOS), where a drag adds a style sheet to the page while
+it lasts, so a page of many thousands of elements can pause briefly there as a
+drag starts and ends.
 
 ### Your own styles and refs
 
@@ -4479,7 +4484,7 @@ in one place, or a span past the last track, throw.
 | `transition`      | `boolean \| TransitionOptions`                       | `true`: 400ms `cubic-bezier(0.22, 1, 0.36, 1)`; none under reduced motion | How committed changes animate, or `false` for none ([Motion](#motion)).                                        |
 | `keyboard`        | `boolean \| KeyboardOptions`                         | `true`: `{ step: 10, largeStep: 50, jump: true }`                         | Keyboard resizing, or `false` for none ([Accessibility](#accessibility)).                                      |
 | `dragThreshold`   | `number` (pixels)                                    | `2`                                                                       | How far the pointer moves before a drag starts.                                                                |
-| `cursor`          | `boolean`                                            | `true`                                                                    | Sets resize cursors, and locks the page's while dragging ([Cursors](#cursors)).                                |
+| `cursor`          | `boolean`                                            | `true`                                                                    | Sets resize cursors, which stay through a drag ([Cursors](#cursors)).                                          |
 | `reflow`          | `"live" \| "once"` (`Reflow`)                        | `"live"`                                                                  | How often wrapped content reflows ([Reflowing once](#reflowing-once)).                                         |
 | `hideAtZero`      | `boolean`                                            | `true`                                                                    | Hides what rests at 0 (`visibility: hidden`) ([Accessibility](#accessibility)).                                |
 | `disabled`        | `boolean`                                            | `false`                                                                   | No handle, separator or junction takes a press or a key; calls still work ([Locking](#locking-and-disabling)). |

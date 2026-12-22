@@ -1876,6 +1876,8 @@ describe("useResizableLayout with nested groups", () => {
 
   it("drags only a junction's separators that aren't disabled", async () => {
     await setupTree({ disabledSeparators: [["files", "work"]] });
+    // The cursor for the way it still moves, before a press and through it.
+    expect(screen.getByTestId("junction").style.cursor).toBe("row-resize");
     expect(dragFrom("junction")).toEqual({ dragging: 1, junction: "" });
     expect(tree.getChild("files")?.size).toBe(240);
     expect(tree.getChild("terminal")?.size).toBe(250);

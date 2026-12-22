@@ -72,12 +72,7 @@ import {
 } from "./layout-snapshot.js";
 import { type ResizableLayoutView, getLayoutView } from "./layout-view.js";
 import { type SeparatorSide, separatorMoves } from "./separators.js";
-import {
-  type SeparatorPair,
-  dragCursor,
-  groupBetween,
-  indexTree,
-} from "./tree.js";
+import { type SeparatorPair, groupBetween, indexTree } from "./tree.js";
 
 /**
  * Options about persistence and notification, shared with the hook. A drag
@@ -323,7 +318,6 @@ export function createLayoutControllerWithState(
       return;
     }
     core.drag(event, {
-      cursor: dragCursor(store.get().config.root, pairs),
       start: (current) => {
         pressedJunction = junction;
         // Read now: mid-animation, the last report may be a frame old.

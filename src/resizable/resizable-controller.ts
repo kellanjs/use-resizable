@@ -22,7 +22,6 @@ import {
   type Dimension,
   type HandleEdge,
   type LogicalHandleEdge,
-  cursorFor,
   edgesOf,
   isCorner,
   physicalEdge,
@@ -466,7 +465,6 @@ export function createResizableControllerWithState(
   ) {
     const target = physicalTarget(named);
     core.drag(event, {
-      cursor: target === "move" ? "move" : cursorFor(target),
       start: (state) =>
         startDrag(state, target, measureElement(), measurePlace()),
       grabbed: () => target,
