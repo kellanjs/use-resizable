@@ -294,7 +294,9 @@ export interface ResizableLayout<Id extends string = string> extends Omit<
   setStop(id: Id, stop: string): void;
   /**
    * Moves a child to `stop`, or if it's there, back: to the stop it came
-   * from if that's a larger one, else to its last range.
+   * from if that's a larger one, else to the last open stop it was at (see
+   * `collapsed`), else to its home, else to the open stop its content is
+   * laid out at, else to the roomiest larger stop.
    */
   toggle(id: Id, stop: string): void;
   /**

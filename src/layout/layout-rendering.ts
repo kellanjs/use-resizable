@@ -22,9 +22,11 @@ import {
   contentSizeOf,
   contentStopOf,
   findStop,
+  guessHome,
   isNamed,
+  isOpenStop,
   isPoint,
-  isRangeStop,
+  openTarget,
   within,
 } from "../foundation/stops.js";
 import {
@@ -35,7 +37,7 @@ import {
   transitionOf,
 } from "../foundation/transition.js";
 import type { GroupSpace, LayoutState } from "./layout-config.js";
-import { fallbackSize, homeStop } from "./layout-extents.js";
+import { fallbackSize, homeIn } from "./layout-extents.js";
 import { draggedItems, fittedItems } from "./layout-fit.js";
 import { draggedPairs, linesOf, pairsOf } from "./separators.js";
 import { type GroupItem, isStepped } from "./solver.js";
@@ -79,8 +81,9 @@ export interface ChildRendering {
   readonly template: string;
   /**
    * The size to lay content out at, or `null` before measurement: the size
-   * it's drawn at while it's in a range, and at a point (a rail, or 0) the
-   * size of the range it would go back to (see `contentSizeOf`).
+   * it's drawn at while it's at an open stop, and at a collapsed one (a
+   * rail, or 0) the size of the open stop it would go back to (see
+   * `contentSizeOf`).
    */
   readonly contentSize: number | null;
   /** The stop whose content to show (see `contentStopOf`). */
@@ -166,7 +169,7 @@ const contentRenderings = new WeakMap<LayoutState, LayoutRendering>();
 /**
  * What the elements and groups show, with their content as it's laid out.
  * Usually the same as `getLayoutRendering`; but while an animated change
- * takes a child to a point, its content leaves at the size it had when the
+ * takes a child to a collapsed stop, its content leaves at the size it had when the
  * change began; an animated change that interrupted another carries its
  * content on at the size it was laid out at; and reflowing once (`reflow:
  * "once"`), each child's content
@@ -191,12 +194,15 @@ export function getLayoutContentRendering(state: LayoutState): LayoutRendering {
         withHeldContent(node, held.get(id), {
           holding,
           dragging: state.drag !== null,
+          // Moving to a collapsed stop: not resting at one while others
+          // change.
           departing:
             mayDepart(state) &&
             node.stop !== null &&
+            own(state.fromStops, id) !== node.stop &&
             part !== undefined &&
             "stops" in part &&
-            !isRangeStop(part, node.stop),
+            !isOpenStop(part, node.stop),
           continuing:
             mayDepart(state) &&
             holdsWhileAnimating(true, own(state.fromStops, id), node.stop),
@@ -250,8 +256,12 @@ function deriveRendering(state: LayoutState): LayoutRendering {
     items.forEach((item, index) => {
       const child = group.children[index];
       const known = own(state.places, child.id);
-      // Where a toggle would go back to: its last range, or its home.
-      const back = known?.lastRange ?? homeStop(state, child, group);
+      // The open stop its content belongs to: the one it rests at, while a
+      // drag shows it elsewhere, else the last it was in, else home. Of its
+      // own stops: a drag holds a locked child to the one it's at.
+      const stops = item.fullTrack ?? item.track;
+      const home = homeIn(state, child, group, stops).name;
+      const target = openTarget(stops, [known?.stop, known?.lastOpen, home]);
       const previous = own(state.previousStops, child.id) ?? null;
       // From the size it's drawn at, which content is laid out at.
       const contentSize = contentSizeOf(
@@ -259,7 +269,7 @@ function deriveRendering(state: LayoutState): LayoutRendering {
         item.track,
         item.stop,
         drawn[index],
-        back,
+        target,
         (range) =>
           within(
             range,
@@ -277,7 +287,10 @@ function deriveRendering(state: LayoutState): LayoutRendering {
         flex: flexCss(parts[index], own(space.basisOffsets, child.id) ?? 0),
         template: `${sharp(drawn[index])}px`,
         contentSize,
-        contentStop: contentStopOf(child, item.stop, previous, back),
+        contentStop: contentStopOf(child, item.stop, previous, [
+          target?.name,
+          home,
+        ]),
         yieldedFrom: item.yielded && isStepped(item) ? item.yielded.from : null,
         hidden:
           (child.hideAtZero ?? config.hideAtZero) &&
@@ -537,7 +550,10 @@ function unmeasuredChildren(
         child,
         stopName,
         own(state.previousStops, child.id) ?? null,
-        known?.lastRange ?? null,
+        [
+          isOpenStop(child, known?.lastOpen ?? null) ? known?.lastOpen : null,
+          guessHome(child),
+        ],
       ),
       yieldedFrom: null,
       hidden: false,

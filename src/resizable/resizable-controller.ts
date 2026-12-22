@@ -79,6 +79,7 @@ import {
   setViewport,
   startDrag,
   stopsOf,
+  togglesNow,
   usesViewport,
   withSliding,
 } from "./resizable-model.js";
@@ -140,7 +141,10 @@ export interface ResizableController {
   setStop(stop: string, dimension?: Dimension): void;
   /**
    * Goes to `stop`, or if it's already there, back: to the stop it came
-   * from if that's a larger one, else to the last range it was in. Acts on
+   * from if that's a larger one, else to the last open stop it was at (see
+   * `collapsed`), else to its home (where it opens first), else to the
+   * open stop its content is laid out at, else to the roomiest larger stop;
+   * with none, it stays. Acts on
    * dimensions like `setStop`; across several, it decides once: back only
    * if all of them are at `stop`, otherwise all go to it.
    */
@@ -176,6 +180,16 @@ export function createResizableController(
   return createResizableControllerWithState(initialOptions);
 }
 
+/** A call waiting for the first measurement. */
+interface Waiting {
+  /** The dimensions it changes. */
+  readonly dimensions: readonly Dimension[];
+  readonly cause: "size" | "stop" | "reset";
+  /** The sizes asked for, if it's a `setSize`. */
+  readonly sizes?: readonly Size[];
+  readonly change: (state: ResizableState) => ResizableState;
+}
+
 export function createResizableControllerWithState(
   initialOptions: ResizableControllerOptions,
 ): ResizableControllerWithState {
@@ -188,17 +202,20 @@ export function createResizableControllerWithState(
    */
   let rtl = false;
   /**
-   * `setSize` calls made before the first measurement, by the dimension
-   * they size (the width, for a ratio-locked height): where a size lands
-   * depends on the container, so they wait for it. A later call for the
-   * dimension replaces one, and any other change of it (`setStop`,
-   * `reset`, `restore`, …) drops it: the latest asked for is what's shown.
+   * Calls made before the first measurement that depend on it, in the order
+   * made: where a size lands, and where a toggle goes back to (when that
+   * isn't certain: see `togglesNow`). What follows one, on a dimension it
+   * changes, depends on it, so waits too; `restore`, and a `reset` of
+   * everything, drop them all. Once measured, each is made as its own
+   * change, so they lead where they would have if made then.
    */
-  const pendingSizes = new Map<Dimension, [Dimension, Size]>();
+  let waiting: readonly Waiting[] = [];
 
-  /** Drops what's pending for `dimensions` (all, by default). */
-  function dropPending(dimensions: readonly Dimension[] = DIMENSIONS) {
-    for (const dimension of dimensions) pendingSizes.delete(dimension);
+  /** Whether a call made for any of `dimensions` waits. */
+  function isWaiting(dimensions: readonly Dimension[]): boolean {
+    return waiting.some((call) =>
+      call.dimensions.some((dimension) => dimensions.includes(dimension)),
+    );
   }
 
   const core = createControllerCore<
@@ -214,14 +231,14 @@ export function createResizableControllerWithState(
       toSnapshot,
       snapshotsEqual,
       isSnapshot: isResizableSnapshot,
-      // A size waiting for measurement is older than a snapshot or a key's
+      // A call waiting for measurement is older than a snapshot or a key's
       // defaults, however they came (persistence, a synced change).
       restore: (state, snapshot) => {
-        dropPending();
+        waiting = [];
         return restoreSnapshot(state, snapshot);
       },
       reset: (state) => {
-        dropPending();
+        waiting = [];
         return resetToDefaults(state);
       },
       // Its options have nothing like a layout's children.
@@ -308,7 +325,7 @@ export function createResizableControllerWithState(
           viewport: viewportFor(usesViewport(store.get())),
         }),
       );
-      applyPendingSizes();
+      applyWaiting();
     };
     remeasureContainer = remeasure;
     const stopContent = observeSize(container, (size) => {
@@ -367,19 +384,25 @@ export function createResizableControllerWithState(
     );
   }
 
-  function applyPendingSizes() {
-    if (pendingSizes.size === 0 || !store.get().container) return;
-    const sizes = [...pendingSizes.values()];
-    pendingSizes.clear();
-    for (const [, size] of sizes) core.withViewportFor(size);
-    // Part of the first layout, so it doesn't animate.
-    commit("size", (state) => ({
-      ...sizes.reduce(
-        (current, [dimension, size]) => setSize(current, dimension, size),
-        state,
-      ),
-      animate: null,
-    }));
+  function applyWaiting() {
+    if (waiting.length === 0 || !store.get().container) return;
+    // Lined up in one turn, each to take its own: what a subscriber asks
+    // for meanwhile comes after them all, and one that throws doesn't keep
+    // the rest from being made.
+    core.act(() => {
+      const calls = waiting;
+      waiting = [];
+      for (const { cause, sizes = [], change } of calls) {
+        core.act((now) => {
+          for (const size of sizes) core.withViewportFor(size);
+          now.commit(cause, (state) => {
+            const after = change(state);
+            // Part of the first layout, so it doesn't animate.
+            return after === state ? state : { ...after, animate: null };
+          });
+        });
+      }
+    });
   }
 
   /** Reflowing once with nothing to hold: see `warnIfNothingHeld`. */
@@ -545,7 +568,7 @@ export function createResizableControllerWithState(
 
   /**
    * `setSize`, in its turn. Before the first measurement, a size waits for
-   * it (see `pendingSizes`).
+   * it (see `waiting`).
    */
   function setSizes(
     now: CoreChanges<
@@ -570,22 +593,61 @@ export function createResizableControllerWithState(
     }
     // The dimension each sizes: a ratio-locked height sizes the width.
     const stored = (dimension: Dimension) => storedDimension(config, dimension);
-    if (!store.get().container) {
-      for (const entry of asked) {
-        if (store.get()[stored(entry[0])]) {
-          pendingSizes.set(stored(entry[0]), entry);
-        }
-      }
-      return;
-    }
-    dropPending(asked.map(([dimension]) => stored(dimension)));
-    for (const [, size] of asked) core.withViewportFor(size);
-    now.commit("size", (state) =>
+    // Only those resizable now, even if the options change as it waits.
+    asked = asked.filter(([dimension]) => store.get()[stored(dimension)]);
+    if (asked.length === 0) return;
+    const dimensions = asked.map(([dimension]) => stored(dimension));
+    const given = asked.map(([, size]) => size);
+    const change = (state: ResizableState) =>
       asked.reduce(
         (current, [dimension, size]) => setSize(current, dimension, size),
         state,
-      ),
-    );
+      );
+    if (!store.get().container || isWaiting(dimensions)) {
+      waiting = [
+        ...waiting,
+        { dimensions, cause: "size", sizes: given, change },
+      ];
+      return;
+    }
+    for (const size of given) core.withViewportFor(size);
+    now.commit("size", change);
+  }
+
+  /**
+   * `setStop` and `toggle`, in their turn. Before the first measurement, a
+   * toggle that depends on it waits, and so does either behind a call that
+   * does (see `waiting`).
+   */
+  function goToStop(
+    now: CoreChanges<
+      ResizableControllerOptions,
+      ResizableState,
+      ResizableSnapshot
+    >,
+    stop: string,
+    dimension: Dimension | undefined,
+    toggle: boolean,
+  ) {
+    const dimensions = dimensionsWithStop(store.get().config, stop, dimension);
+    const change = (state: ResizableState) =>
+      setStop(
+        state,
+        // Of those that still have it: the options may change as it waits.
+        dimensions.filter((each) =>
+          state.config[each]?.stops.some(({ name }) => name === stop),
+        ),
+        stop,
+        toggle,
+      );
+    if (
+      isWaiting(dimensions) ||
+      (toggle && !togglesNow(store.get(), dimensions, stop))
+    ) {
+      waiting = [...waiting, { dimensions, cause: "stop", change }];
+      return;
+    }
+    now.commit("stop", change);
   }
 
   return {
@@ -637,25 +699,9 @@ export function createResizableControllerWithState(
     }),
 
     setStop: (stop, dimension) =>
-      core.act((now) => {
-        const dimensions = dimensionsWithStop(
-          store.get().config,
-          stop,
-          dimension,
-        );
-        dropPending(dimensions);
-        now.commit("stop", (state) => setStop(state, dimensions, stop));
-      }),
+      core.act((now) => goToStop(now, stop, dimension, false)),
     toggle: (stop, dimension) =>
-      core.act((now) => {
-        const dimensions = dimensionsWithStop(
-          store.get().config,
-          stop,
-          dimension,
-        );
-        dropPending(dimensions);
-        now.commit("stop", (state) => setStop(state, dimensions, stop, true));
-      }),
+      core.act((now) => goToStop(now, stop, dimension, true)),
     setSize: (sizes) => core.act((now) => setSizes(now, sizes)),
     setPosition: ({ x, y }) =>
       core.act((now) => {
@@ -669,17 +715,23 @@ export function createResizableControllerWithState(
     getSnapshot: () => toSnapshot(store.get()),
     restore: (snapshot) =>
       core.act((now) => {
-        dropPending();
+        waiting = [];
         now.restore(snapshot);
       }),
     reset: (dimension) =>
       core.act((now) => {
-        dropPending(
-          dimension === undefined
-            ? DIMENSIONS
-            : [storedDimension(store.get().config, dimension)],
-        );
-        now.commit("reset", (state) => resetToDefaults(state, dimension));
+        const change = (state: ResizableState) =>
+          resetToDefaults(state, dimension);
+        if (dimension === undefined) {
+          waiting = [];
+        } else {
+          const dimensions = [storedDimension(store.get().config, dimension)];
+          if (isWaiting(dimensions)) {
+            waiting = [...waiting, { dimensions, cause: "reset", change }];
+            return;
+          }
+        }
+        now.commit("reset", change);
       }),
   };
 }

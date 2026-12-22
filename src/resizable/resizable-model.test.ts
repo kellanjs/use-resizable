@@ -66,7 +66,7 @@ const railed: ResizableOptions = {
     defaultSize: "25%",
     stops: {
       hidden: 0,
-      rail: "3rem",
+      rail: { size: "3rem", collapsed: true },
       open: { min: 200, max: ["30rem", "50%"] },
     },
   },
@@ -351,7 +351,7 @@ describe("dragging an edge", () => {
     expect(shut.width).toEqual({
       stop: "closed",
       sizes: { open: px(320) },
-      lastRange: "open",
+      lastOpen: "open",
       from: "open",
     });
     expect(widthOf(setStop(shut, ["width"], "open"))).toBe(320);
@@ -944,7 +944,7 @@ describe("content size at a point", () => {
         defaultSize: 200,
         defaultStop: "rail",
         stops: {
-          rail: 48,
+          rail: { size: 48, collapsed: true },
           compact: { min: 150, max: 250 },
           wide: { min: 300, max: 600 },
         },
@@ -1046,7 +1046,7 @@ describe("named stops", () => {
     expect(hidden.width).toEqual({
       stop: "hidden",
       sizes: {},
-      lastRange: "open",
+      lastOpen: "open",
       // Where it was before the drag, not the rail it passed through.
       from: "open",
     });
@@ -1151,8 +1151,8 @@ describe("named stops", () => {
 
   it("goes where the default size lands for a stop that's no longer configured", () => {
     const restored = restoreSnapshot(create(railed), {
-      version: 2,
-      width: { stop: "gone", sizes: {}, lastRange: null },
+      version: 3,
+      width: { stop: "gone", sizes: {}, lastOpen: null },
     });
     expect(getResizableRendering(restored).width).toMatchObject({
       stop: "open",
@@ -1193,15 +1193,15 @@ describe("snapshots", () => {
 
   it("only includes resizable dimensions", () => {
     expect(toSnapshot(create(sidebar))).toEqual({
-      version: 2,
-      width: { stop: null, sizes: {}, lastRange: null },
+      version: 3,
+      width: { stop: null, sizes: {}, lastOpen: null },
     });
   });
 
   it("starts from a snapshot", () => {
     const state = createResizableState(parseResizableOptions(sidebar), {
-      version: 2,
-      width: { stop: UNNAMED, sizes: { [UNNAMED]: px(300) }, lastRange: null },
+      version: 3,
+      width: { stop: UNNAMED, sizes: { [UNNAMED]: px(300) }, lastOpen: null },
     });
     expect(
       widthOf(
@@ -1215,28 +1215,32 @@ describe("snapshots", () => {
     ).toBe(300);
   });
 
-  const width = (value: unknown) => ({ version: 2, width: value });
+  const width = (value: unknown) => ({ version: 3, width: value });
   it.each([
-    [
-      width({ stop: "rail", sizes: { open: px(300) }, lastRange: "open" }),
-      true,
-    ],
-    [width({ stop: null, sizes: {}, lastRange: null }), true],
-    [{ version: 2 }, true],
+    [width({ stop: "rail", sizes: { open: px(300) }, lastOpen: "open" }), true],
+    [width({ stop: null, sizes: {}, lastOpen: null }), true],
+    [{ version: 3 }, true],
     [{ version: 1 }, false],
-    [width({ stop: 1, sizes: {}, lastRange: null }), false],
-    [width({ stop: null, sizes: { a: px(-1) }, lastRange: null }), false],
+    // Before open stops: it remembered the last range, not the last open stop.
+    [
+      { version: 2, width: { stop: "rail", sizes: {}, lastRange: "open" } },
+      false,
+    ],
+    [width({ stop: "rail", sizes: {}, lastRange: "open" }), false],
+    [width({ stop: 1, sizes: {}, lastOpen: null }), false],
+    [width({ stop: null, sizes: { a: px(-1) }, lastOpen: null }), false],
     [
       width({
         stop: null,
         sizes: { a: { value: 1, unit: "em" } },
-        lastRange: null,
+        lastOpen: null,
       }),
       false,
     ],
-    [width({ stop: null, sizes: null, lastRange: null }), false],
-    [width({ stop: null, sizes: {}, lastRange: null, from: "rail" }), true],
-    [width({ stop: null, sizes: {}, lastRange: null, from: 2 }), false],
+    [width({ stop: null, sizes: null, lastOpen: null }), false],
+    [width({ stop: null, sizes: [], lastOpen: null }), false],
+    [width({ stop: null, sizes: {}, lastOpen: null, from: "rail" }), true],
+    [width({ stop: null, sizes: {}, lastOpen: null, from: 2 }), false],
     [null, false],
   ])("validates %j", (value, valid) => {
     expect(isResizableSnapshot(value)).toBe(valid);

@@ -3,7 +3,7 @@
  * per dimension or child, as `heldContent` on their state, set when a
  * change starts animating (the controller core's `holdContent` step), and
  * reflowing once, when a drag starts. Content an animated change takes to
- * a point leaves at that size (see `withHeldContent`); and reflowing once
+ * a collapsed stop leaves at that size (see `withHeldContent`); and reflowing once
  * (`reflow: "once"`), content is held at it while a drag or an animated
  * change goes on, so it's laid out again once, when that's over.
  */
@@ -51,10 +51,11 @@ export function heldOf(rendering: HeldContent): HeldContent {
 /**
  * `live`, with `held` content (what it was when the change began).
  *
- * Departing (an animated change taking it to a point: a rail, or 0), at the
- * size it was, or the point's own if that's larger, at the new stop: what's
- * on screen leaves as it was. A point's content size is the size of the
- * range it would go back to (see `contentSizeOf`), which isn't what's shown
+ * Departing (an animated change taking it to a collapsed stop: a rail, or
+ * 0), at the size it was, or the stop's own if that's larger, at the new
+ * stop: what's on screen leaves as it was. A collapsed stop's content size
+ * is the size of the open stop it would go back to (see `contentSizeOf`),
+ * which isn't what's shown
  * when the change begins after a drag or while siblings squeeze it, so it
  * would otherwise jump on the first frame. It's laid out at that size once
  * the change is over, as it is at rest.

@@ -11,14 +11,21 @@ import { parseTrackOptions } from "./stops.js";
 
 /** A sidebar's track: closed at 0, a rail, and an open range. */
 const track = parseTrackOptions({
-  stops: { closed: 0, rail: 56, open: { min: 200 } },
+  stops: { closed: 0, rail: { size: 56, collapsed: true }, open: { min: 200 } },
 });
 
 describe("slidesBetween", () => {
-  it("slides closing to 0, and opening from 0 into a range", () => {
+  it("slides closing to 0, and opening from 0 into an open stop", () => {
     expect(slidesBetween(track, "open", "closed")).toBe(true);
     expect(slidesBetween(track, "rail", "closed")).toBe(true);
     expect(slidesBetween(track, "closed", "open")).toBe(true);
+  });
+
+  it("slides opening from 0 into an open point, as into a range", () => {
+    // A fixed-width drawer.
+    const drawer = parseTrackOptions({ stops: { closed: 0, open: 320 } });
+    expect(slidesBetween(drawer, "closed", "open")).toBe(true);
+    expect(slidesBetween(drawer, "open", "closed")).toBe(true);
   });
 
   it("doesn't slide into a rail or within a stop", () => {

@@ -251,6 +251,9 @@ side takes the space.
 - A **stop** is a named size (a **point**, like a rail) or range of sizes (a
   **range**, like open) that a dimension or a layout child rests in. A dimension
   or a child with its stops is a **track**, and so is a grid's column or row.
+- A stop is **open** or **collapsed**. Content is laid out at an open stop's
+  own size, and at a collapsed one (0, or a point marked `collapsed`, like a
+  rail) at the size of the open stop it goes back to. Ranges are always open.
 - **Stepping down** is a layout child moving to a smaller stop on its own,
   because its group's minimums don't fit, and back up once they do (`yieldTo`).
 - A **fill** is a layout element that takes whatever space its siblings leave,
@@ -345,7 +348,7 @@ width: {
   defaultSize: "16rem",
   stops: {
     closed: { size: 0, onlyByName: true },
-    rail: "3.5rem",
+    rail: { size: "3.5rem", collapsed: true },
     open: { min: "12rem", max: ["28rem", "50%"] },
   },
 }
@@ -356,15 +359,29 @@ width: {
 | point | a size, `"3.5rem"`, or `{ size: "3.5rem" }` with options beside it |
 | range | `{ min, max }`; `min` defaults to 0, `max` to unbounded            |
 
-The names are yours: there's no built-in "collapsed" or "expanded". `width.stop`
-(or a layout child's `stop`) names the stop it's in, typed from your options,
-and `data-width-stop` / `data-stop` expose it to CSS. Whether `rail` means
-"collapsed", "compact" or something else is your app's call. Without named
-stops, `stop` is `null`. `stops` and `minSize`/`maxSize` can't be combined: give
-the range in `stops` its own `min` and `max`.
+The names are yours. `width.stop` (or a layout child's `stop`) names the stop
+it's in, typed from your options, and `data-width-stop` / `data-stop` expose it
+to CSS. Without named stops, `stop` is `null`. `stops` and `minSize`/`maxSize`
+can't be combined: give the range in `stops` its own `min` and `max`.
 
-Each stop takes options (`pull`, `onlyByName`, `endsDrag`, `elastic`), listed in
-[Stop options](#stop-options) and explained below.
+**Open and collapsed.** The one thing the library asks of a stop is whether the
+element is open there, showing its content at the stop's size, or collapsed,
+showing part of content laid out larger. Ranges are always open, a point at 0
+is always collapsed, and any other point is open unless you mark it
+`collapsed: true`. Mark a rail that covers the sidebar's content (the rail above
+shows the open sidebar's first 3.5rem); leave unmarked a point whose content is
+made for that size, like a fixed-width drawer, a compact toolbar, or snap sizes
+(`small`, `medium`, `large`). Marking a stop changes only its content and
+motion: content at a collapsed stop is laid out at the size of the open stop it
+goes back to ([The content size](#the-content-size)), it covers rather than
+slides ([Cover and slide](#cover-and-slide)), and it's never remembered as the
+last open stop a toggle goes back to ([Moving between
+stops](#moving-between-stops)), though a toggle still returns to it as where it
+came from (hiding a sidebar from its rail and showing it again). Where it sits, and where drags
+land, are the same either way.
+
+Each stop takes options (`pull`, `onlyByName`, `endsDrag`, `elastic`, and on a
+point `collapsed`), listed in [Stop options](#stop-options) and explained below.
 
 #### Where a size lands
 
@@ -424,9 +441,16 @@ inside `open`) is passed over by drags and reached with `setStop("half")`.
   there. Each range remembers its own size.
 - `toggle("rail")` goes to `rail`, or if it's already there, back: to the stop
   it came from if that's a larger one, so hiding a sidebar from its rail and
-  showing it again comes back to the rail; otherwise to the last range it was
-  in. (Where it came from is where it last rested, not a stop a drag passed
-  through.)
+  showing it again comes back to the rail; otherwise to the last open stop it
+  was at, then its home, then the open stop its content is laid out at (see [The
+  content size](#the-content-size)), then the roomiest stop larger than this
+  one (one a drag can reach, if there is one). With none of those, it stays.
+  (Where it came from is where it last rested, not a stop a drag passed
+  through.) In `useResizable`, a toggle asked for before the first measurement
+  goes back at once if where to is certain (there's one open stop to go back to,
+  say); otherwise it waits to be measured, as `setSize` does, and what's asked
+  for after either waits its turn behind it. (A layout does nothing until it's
+  measured.)
 - In `useResizable`, without a dimension, both act on every dimension with a
   stop of that name, so a width and a height that share one (say `minimised`)
   move together. A toggle then decides once: back only if both are at the stop,
@@ -436,13 +460,15 @@ inside `open`) is passed over by drags and reached with `setStop("half")`.
   smallest stop a drag can reach (when there's more than one), or the one
   `enterToggles` names (`false` for none). See [Accessibility](#accessibility).
 - `defaultStop: "rail"` starts there. Without it, a track starts wherever
-  `defaultSize` lands (a layout child without either starts in its roomiest
-  stop). Give named stops a `defaultStop` for exact server HTML: until it knows
-  which stop `defaultSize` lands in, the CSS before measuring is just
-  `defaultSize`.
+  `defaultSize` lands (a layout child without either starts at its home). Give
+  named stops a `defaultStop` for exact server HTML: until it knows which stop
+  `defaultSize` lands in, the CSS before measuring is just `defaultSize`.
+- A track's **home** is where `defaultSize` lands, or without one, its roomiest
+  open stop a drag can reach (a maximised `onlyByName` stop isn't one). Failing
+  that, the roomiest open stop; with no open stop, the roomiest stop a drag can
+  reach, then the roomiest.
 - `defaultSize` is optional when there's a `defaultStop`. A range the track
-  hasn't been in then starts at its minimum, and toggling back with no range to
-  return to goes to the roomiest stop.
+  hasn't been in then starts at its minimum.
 - `setStop` with a name that isn't one of the stops throws (and is a type
   error).
 
@@ -598,7 +624,7 @@ width: {
   defaultStop: "open",
   stops: {
     closed: { size: 0, onlyByName: true }, // a button closes it; a drag can't
-    rail: { size: "3.5rem", endsDrag: true },
+    rail: { size: "3.5rem", collapsed: true, endsDrag: true },
     open: { min: "12rem", max: ["28rem", "50%"] },
   },
 }
@@ -606,8 +632,11 @@ width: {
 
 Dragging narrower than the open range snaps to the rail at the gap's halfway
 point; `endsDrag` makes reaching the rail end the drag, as if released, so the
-collapse plays out on its own instead of following the pointer. `toggle("rail")`
-and `toggle("closed")` are the buttons. Show the rail's content by
+collapse plays out on its own instead of following the pointer. `collapsed`
+keeps the open content at its open size while the rail shows the start of it
+(leave it off when the rail's content is its own, laid out at the rail's width:
+see [Open and collapsed](#stops)). `toggle("rail")` and `toggle("closed")` are
+the buttons. Show the rail's content by
 `width.contentStop`, not `width.stop` (which changes as a change begins, so the
 open content would vanish as the closing starts): see [Deciding what to
 show](#deciding-what-to-show). [Sidebar with an icon
@@ -617,8 +646,8 @@ rail](#workspace-panel-with-a-rail) keeps it mounted and crossfades it instead.
 
 **A stop, or a range's minimum?** Make the rail a stop when it's a state of its
 own: sizes between it and the open range aren't places to rest (a drag there
-snaps to one or the other), `stop` and `contentStop` name it, and the open
-content keeps its open size while the rail shows. When the narrowest size is
+snaps to one or the other), `stop` and `contentStop` name it, and (marked
+`collapsed`) the open content keeps its open size while the rail shows. When the narrowest size is
 just small rather than different (a pane that can be dragged as narrow as you
 like, down to its minimum), leave it the open range's minimum, and to show
 something there, compare `contentSize` with the minimum (see [Deciding what to
@@ -1041,9 +1070,10 @@ export function Dashboard() {
   while it rests at 0 either way). Cells can't overlap, and a span can't run
   past the last track (both throw).
 - **A cell's content size** is its tracks' together: while any track it spans is
-  in a range, what they show, so a cell spanning a track that closes reflows
-  with its edge, as a child resized within its stop does; only while all of them
-  close or open (or rest at points) is its content kept at theirs.
+  at an open stop, what they show, so a cell spanning a track that closes
+  reflows with its edge, as a child resized within its stop does; only while
+  all of them close or open (or rest at collapsed stops) is its content kept at
+  theirs.
 - **Lines.** A line runs between two neighbouring tracks, named like a
   separator, `["left", "middle"]`, wherever no cell spans across it: above, the
   line between left and middle runs under the chart only. A cell spanning across
@@ -1862,8 +1892,9 @@ While its element resizes, content can behave four ways:
 
 - **Squeeze** (the default): laid out at the element's size, it reflows (and
   rewraps) as the element changes. Nothing to add.
-- **Cover**: laid out at its open size, it stays put while the moving edge
-  covers and uncovers it.
+- **Cover**: laid out at its open size (see [Open and
+  collapsed](#stops)), it stays put while the moving edge covers and uncovers
+  it.
 - **Slide**: laid out at its open size, it travels with the moving edge as the
   element closes to 0 or opens from it, as a drawer does.
 - **Crossfade**: between two layers, the open content and a rail's.
@@ -1935,9 +1966,10 @@ export function Drawer() {
   the centre; a floating element (`anchor: "none"`), to its top left, where its
   position is (it doesn't slide).
 - **Sliding** (`slide: true`) pins it to the moving edge for a change that
-  closes the element to 0, or opens it from 0 into a range, and for a drag that
-  starts at 0; anything else (a resize within the range, a move to a rail, a
-  settle after an elastic pull) covers. At rest it's pinned to the anchored edge
+  closes the element to 0, or opens it from 0 into an open stop (a range, or a
+  point that isn't `collapsed`, like a fixed-width drawer), and for a drag that
+  starts at 0; anything else (a resize within the range, a move to a rail,
+  opening from 0 to a collapsed rail, a settle after an elastic pull) covers. At rest it's pinned to the anchored edge
   again. It's decided as each change begins and kept for it, taking the edge
   that moves what's shown least (the one it wants, if they're even): content
   closing from a rail, which is laid out wider than the rail, stays covered
@@ -1983,12 +2015,12 @@ drag frame by frame, but through an animated change it's where it's going (the
 transition glides there; `size` doesn't). The content fields say what's on
 screen:
 
-| Field          | What it is                                                                                                                                                                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `contentStop`  | The stop whose content to show: the stop itself, except at a point at 0 (`closed: 0`), which shows nothing: there it's the stop it came from, so that content leaves with it (and if that isn't known, the one a toggle would go back to). |
-| `contentSize`  | The size the content is laid out at (see [The content size](#the-content-size)).                                                                                                                                                           |
-| `fromStop`     | The stop the change in progress began in: a drag, from its press until its release has settled, or an animated change until it ends. `null` while nothing is changing (and without named stops).                                           |
-| `previousStop` | The stop before its latest change of stop, which stays after the change (`null` if it hasn't changed stop yet).                                                                                                                            |
+| Field          | What it is                                                                                                                                                                                                                                                                               |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contentStop`  | The stop whose content to show: the stop itself, except at a point at 0 (`closed: 0`), which shows nothing: there it's the stop it came from, so that content leaves with it (and if that isn't known, the open stop its content belongs to: see [The content size](#the-content-size)). |
+| `contentSize`  | The size the content is laid out at (see [The content size](#the-content-size)).                                                                                                                                                                                                         |
+| `fromStop`     | The stop the change in progress began in: a drag, from its press until its release has settled, or an animated change until it ends. `null` while nothing is changing (and without named stops).                                                                                         |
+| `previousStop` | The stop before its latest change of stop, which stays after the change (`null` if it hasn't changed stop yet).                                                                                                                                                                          |
 
 `fromStop` with `stop` says what's happening: from `fromStop` to `stop`. Unlike
 `previousStop`, it's about this change only, so content can move by where a
@@ -2035,7 +2067,7 @@ export function RailSidebar() {
       defaultStop: "open",
       stops: {
         closed: { size: 0, onlyByName: true },
-        rail: { size: "3.5rem", endsDrag: true },
+        rail: { size: "3.5rem", collapsed: true, endsDrag: true },
         open: { min: "12rem", max: "28rem" },
       },
     },
@@ -2079,6 +2111,8 @@ export function RailSidebar() {
 - Both layers are pinned to the anchored edge (`start-0`, with
   `anchor: "start"`; `end-0` with `anchor: "end"`), so open and rail crossfade
   in place.
+- **The rail is `collapsed`**, so the open layer keeps its open size there and
+  fades out whole rather than squeezing to the rail's width as it goes.
 - **It's also the fast way for heavy content.** Nothing is built as it opens,
   and the open layer is laid out at its open size, so it doesn't reflow as the
   element moves between the rail and the range. [Workspace panel with a
@@ -2101,10 +2135,15 @@ export function RailSidebar() {
 
 `contentSize` is the size the wrapper lays content out at:
 
-- **In a range**, the size itself (in a layout past its space, the size it's
-  drawn at; see [Overflow](#5-overflow-and-refuseoverflow)).
-- **At a point** (a rail, or 0), the size of the range it would go back to.
-- **While an animated change takes it to a point**, the size the content had
+- **At an open stop** (a range, or a point that isn't `collapsed`), the size
+  itself (in a layout past its space, the size it's drawn at; see
+  [Overflow](#5-overflow-and-refuseoverflow)).
+- **At a collapsed stop** (0, or a point marked `collapsed`, like a rail), the
+  size of the open stop it goes back to: the last one it was at (at the size it
+  had there, for a range), else its home, else its roomiest open stop a drag
+  can reach, else its roomiest open stop. It's never smaller than the collapsed stop itself. With no open
+  stop at all, it's the size itself.
+- **While an animated change takes it to a collapsed stop**, the size the content had
   when the change began, which isn't always the size it reopens at (after a drag
   that closed it, or with siblings squeezing it), so the content leaves as it
   was rather than reflowing on the first frame. It's laid out at the reopening
@@ -2126,7 +2165,7 @@ export function RailSidebar() {
 The wrapper reads it from CSS variables on the element:
 `--resizable-content-width` and `--resizable-content-height` (layout children
 also set `--resizable-content-size`, along their group's direction). While it's
-just the size drawn (in a range, and not kept at a fixed size), they're
+just the size drawn (at an open stop, and not kept at a fixed size), they're
 `initial`, so the wrapper falls back to `100%`: a variable that changed on every
 frame of a drag would restyle everything inside the element each time, since
 custom properties inherit, and `initial` also keeps a nested resizable from
@@ -2175,7 +2214,7 @@ lay out on each frame.
   old size, covered as the element closes, and the new size once it's done. A
   release is such a change too, so content that grew takes its new size as the
   drag is let go, and content that shrank once the release has played out.
-  Content closing to a point leaves at the size it had, as it does without
+  Content closing to a collapsed stop leaves at the size it had, as it does without
   `reflow: "once"` (see [The content size](#the-content-size)).
 
 Either way, it reflows once. With `reflow: "live"` (the default), content in the
@@ -2942,6 +2981,8 @@ export function SidebarWithRail() {
   or the other, and `endsDrag` makes reaching it end the drag, as if released:
   the collapse plays out on its own. The closed stop is `onlyByName`, so only
   the button reaches it.
+- **The rail isn't `collapsed`**: its content is its own (the icons, without
+  their labels), laid out at the rail's width, not the open content covered.
 - **`contentStop`** picks the content, not `stop`: it stays `rail` while the
   sidebar closes from the rail, so the icons leave with it (see [Deciding what
   to show](#deciding-what-to-show)).
@@ -2983,7 +3024,7 @@ export function WorkspaceWithInspector() {
       defaultSize: "28rem",
       defaultStop: "open",
       stops: {
-        rail: { size: "2.75rem", endsDrag: true },
+        rail: { size: "2.75rem", collapsed: true, endsDrag: true },
         open: { min: "18rem", max: ["48rem", "60%"] },
       },
     },
@@ -3046,7 +3087,7 @@ export function WorkspaceWithInspector() {
   frame isn't held up (see [Deciding what to show](#deciding-what-to-show)),
   and the inspector keeps its scroll and what's expanded while at the rail.
 - **The inspector is laid out at its open size** (`getContentProps`, inside
-  `getClipProps`), so between the rail and the range the moving edge covers and
+  `getClipProps`, with the rail `collapsed`), so between the rail and the range the moving edge covers and
   uncovers it rather than reflowing it on every frame. Content that switches
   its own layout by width never sees the in-between widths.
 - **Dragging within its range, it still reflows** with the edge, as a range's
@@ -4325,6 +4366,7 @@ A stop (`StopValue`) is a size (a point), `{ size, … }` (a point with options:
 | `onlyByName` | `boolean`                                          | `false`                                 | Reached only by naming it: `setStop`, `toggle`, Enter with `enterToggles`, or stepping down to it. |
 | `endsDrag`   | `boolean`                                          | `false`                                 | Landing in it ends the drag, as if released.                                                       |
 | `elastic`    | `boolean \| "larger" \| "smaller"` (`StopElastic`) | `true` for a range, `false` for a point | Which ways a drag stretches past its edges (not how it feels: that's the hook's `elastic`).        |
+| `collapsed`  | `boolean` (points only)                            | `true` at 0, `false` for other points   | Content here is laid out at the open stop it goes back to ([Stops](#stops)).                       |
 
 ### `useResizableLayout` options
 
@@ -4364,7 +4406,7 @@ nested grid. Sizes are along the group's direction. A `fill` element takes only
 | -------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`           | `string`                           | required                                                                                         | Identifies it across renders, reorders and snapshots. Unique in the layout, not empty.                                                             |
 | `defaultSize`  | `SizeValue`                        | an equal share: of what the others leave, on the first layout; of the whole space, joining later | Its size when it first appears.                                                                                                                    |
-| `defaultStop`  | `string`                           | where `defaultSize` lands; without one, the roomiest stop                                        | The stop to start at.                                                                                                                              |
+| `defaultStop`  | `string`                           | where `defaultSize` lands; without one, its home                                                 | The stop to start at.                                                                                                                              |
 | `minSize`      | `SizeBound`                        | `0`                                                                                              | The one range's minimum, without `stops`.                                                                                                          |
 | `maxSize`      | `SizeBound`                        | unbounded                                                                                        | The one range's maximum, without `stops`. `100%` or more never stops it.                                                                           |
 | `stops`        | `Record<string, StopValue>`        | one range, `minSize` to `maxSize`                                                                | Named points and ranges ([Stops](#stops)).                                                                                                         |
@@ -4489,7 +4531,7 @@ default `true`).
 | `getHandleProps(edge, options?)` | Props for a handle that drives `edge` (`HandleEdge \| LogicalHandleEdge`).                        |
 | `getMoveHandleProps(options?)`   | `anchor: "none"`: props for the move handle.                                                      |
 | `setStop(stop, dimension?)`      | Goes to a stop ([Moving between stops](#moving-between-stops)); throws for an unknown stop.       |
-| `toggle(stop, dimension?)`       | Goes to a stop, or back from it.                                                                  |
+| `toggle(stop, dimension?)`       | Goes to a stop, or back from it; before measuring, waits for it if where depends on sizes.        |
 | `setSize({ width?, height? })`   | Asks for sizes (`SizeValue`), landing like a drag; before measuring, waits for it.                |
 | `setPosition({ x?, y? })`        | `anchor: "none"`: moves it.                                                                       |
 | `reset(dimension?)`              | Back to the defaults (all, or one dimension), animated and saved.                                 |
@@ -5021,13 +5063,15 @@ development; production builds stay quiet:
   floating element (they cover);
 - `reflow: "once"` with no content wrapper to keep at a fixed size;
 - `persist.sync` with a storage that can't be followed;
+- a point other than 0 marked `collapsed` on a track with no open stop for its
+  content to be laid out at (it's laid out at the collapsed size);
 - a `remote` option that isn't a remote, a remote of the other kind (a layout's
   to `useResizable`), and a remote given to a second mounted resizable while the
   first still has it.
 
 Options that can't work throw instead, from either hook: a missing `width` and
 `height`, `stops` with `minSize` or `maxSize`, an unknown stop name (in
-`defaultStop`, `enterToggles` or `yieldTo`), `yieldTo` steps that come back
-round, two parts of a layout with the same id, size options on a `fill`, cells
+`defaultStop`, `enterToggles` or `yieldTo`), `collapsed` on a range or
+`collapsed: false` on a point at 0, `yieldTo` steps that come back round, two parts of a layout with the same id, size options on a `fill`, cells
 that overlap or span past the grid, `defaultPosition` or `confine` without
 `anchor: "none"`, a handle the anchor doesn't allow, and malformed sizes.

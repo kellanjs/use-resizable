@@ -343,8 +343,8 @@ describe("animating and hiding", () => {
   it("ends an animation that restore lands on, showing the snapshot at once", () => {
     setup();
     const closed = {
-      version: 2 as const,
-      width: { stop: "closed", sizes: {}, lastRange: null },
+      version: 3 as const,
+      width: { stop: "closed", sizes: {}, lastOpen: null },
     };
     act(() => latest.setSize({ width: 300 }));
     expect(latest.animating).toBe(true);
@@ -359,6 +359,323 @@ describe("animating and hiding", () => {
     act(() => latest.setStop("closed"));
     expect(latest.animating).toBe(false);
     expect(element().style.visibility).toBe("hidden");
+  });
+});
+
+describe("useResizable with open and collapsed stops", () => {
+  const contentWidth = () =>
+    element().style.getPropertyValue("--resizable-content-width");
+  /** A toolbar folded to the button at its end, anchored to its right. */
+  const toolbar = (
+    width: UseResizableOptions["width"],
+  ): UseResizableOptions => ({
+    anchor: "right",
+    transition: false,
+    width,
+  });
+
+  it("lays a folded toolbar's content out at its open size, and opens it", () => {
+    setup(
+      toolbar({
+        defaultSize: 36,
+        defaultStop: "closed",
+        stops: { closed: { size: 36, collapsed: true }, open: 300 },
+      }),
+    );
+    expect(latest.width).toMatchObject({ size: 36, contentSize: 300 });
+    expect(contentWidth()).toBe("300px");
+    // Its home is where defaultSize lands, the stop itself: a toggle still
+    // opens it, to where its content is laid out.
+    act(() => latest.toggle("closed"));
+    expect(latest.width).toMatchObject({
+      stop: "open",
+      size: 300,
+      contentSize: 300,
+    });
+    expect(contentWidth()).toBe("initial");
+    act(() => latest.toggle("closed"));
+    expect(latest.width?.stop).toBe("closed");
+    act(() => latest.toggle("closed"));
+    expect(latest.width?.stop).toBe("open");
+  });
+
+  it("fits content to a folded toolbar that isn't marked collapsed", () => {
+    setup(
+      toolbar({
+        defaultStop: "closed",
+        stops: { closed: 36, open: 300 },
+      }),
+    );
+    expect(latest.width).toMatchObject({ size: 36, contentSize: 36 });
+  });
+
+  it("doesn't lay content out at a maximised stop it hasn't been to", () => {
+    setup(
+      toolbar({
+        defaultStop: "closed",
+        stops: {
+          closed: { size: 36, collapsed: true },
+          open: 300,
+          full: { size: "100%", onlyByName: true },
+        },
+      }),
+    );
+    expect(latest.width?.contentSize).toBe(300);
+    act(() => latest.toggle("closed"));
+    expect(latest.width?.stop).toBe("open");
+    act(() => latest.setStop("full"));
+    expect(latest.width).toMatchObject({ size: 1000, contentSize: 1000 });
+    // Folded from the maximised size, the content keeps it: it's where
+    // the toolbar was last open, and where a toggle goes back to.
+    act(() => latest.setStop("closed"));
+    expect(latest.width?.contentSize).toBe(1000);
+    act(() => latest.toggle("closed"));
+    expect(latest.width?.stop).toBe("full");
+  });
+
+  it("opens a stop only a button reaches with the first toggle", () => {
+    setup(
+      toolbar({
+        defaultSize: 36,
+        defaultStop: "closed",
+        stops: {
+          closed: { size: 36, collapsed: true },
+          open: { size: 300, onlyByName: true },
+        },
+      }),
+    );
+    expect(latest.width?.contentSize).toBe(300);
+    act(() => latest.toggle("closed"));
+    expect(latest.width?.stop).toBe("open");
+  });
+
+  it("keeps the open size through a collapsed rail, toggling back to the rail", () => {
+    setup({
+      ...sidebar,
+      transition: false,
+      width: {
+        defaultSize: 250,
+        stops: {
+          closed: 0,
+          rail: { size: 56, collapsed: true },
+          open: { min: 200, max: 400 },
+        },
+      },
+    });
+    act(() => latest.setStop("rail"));
+    expect(latest.width).toMatchObject({ size: 56, contentSize: 250 });
+    act(() => latest.setStop("closed"));
+    expect(latest.width).toMatchObject({ size: 0, contentSize: 250 });
+    act(() => latest.toggle("closed"));
+    expect(latest.width).toMatchObject({ stop: "rail", contentSize: 250 });
+  });
+
+  it("holds content leaving for a collapsed stop, not for an open point", () => {
+    const width = {
+      defaultSize: 250,
+      stops: {
+        closed: 0,
+        rail: { size: 56, collapsed: true },
+        compact: 120,
+        open: { min: 200, max: 400 },
+      },
+    };
+    setup({ ...sidebar, width });
+    act(() => latest.setStop("compact"));
+    expect(latest.animating).toBe(true);
+    // Its own size from the start, as a range's.
+    expect(latest.width?.contentSize).toBe(120);
+    cleanup();
+    setup({ ...sidebar, width });
+    act(() => latest.setStop("rail"));
+    expect(latest.animating).toBe(true);
+    expect(latest.width?.contentSize).toBe(250);
+  });
+
+  it("keeps the open stop a drag started from while it drags to a rail", () => {
+    setup({
+      ...sidebar,
+      width: {
+        defaultStop: "compact",
+        stops: {
+          rail: { size: 36, collapsed: true },
+          compact: 120,
+          wide: 400,
+        },
+      },
+    });
+    dragHandle("right", -84, 0, { release: false });
+    expect(latest.width).toMatchObject({
+      stop: "rail",
+      size: 36,
+      contentSize: 120,
+    });
+    act(() => void pointer(window, "pointerup", { x: 416, y: 500 }));
+    expect(latest.width?.contentSize).toBe(120);
+  });
+
+  it("opens with a toggle asked for before measuring", () => {
+    render(
+      <Box
+        {...sidebar}
+        transition={false}
+        width={{
+          defaultSize: 0,
+          defaultStop: "hidden",
+          stops: { hidden: 0, open: 300 },
+        }}
+      />,
+    );
+    act(() => latest.toggle("hidden"));
+    measureContainer();
+    expect(latest.width).toMatchObject({ stop: "open", size: 300 });
+  });
+
+  it("doesn't hold a rail's content while only the other dimension changes", () => {
+    setup({
+      anchor: "top-left",
+      width: {
+        defaultStop: "rail",
+        stops: { rail: { size: 36, collapsed: true }, open: "50%" },
+      },
+      height: {
+        defaultStop: "short",
+        stops: { short: 100, tall: 300 },
+      },
+      elastic: false,
+    });
+    expect(latest.width?.contentSize).toBe(500);
+    act(() => latest.setStop("tall", "height"));
+    expect(latest.animating).toBe(true);
+    // The container narrows while the height animates: the rail's content
+    // follows its open size, as it would at rest.
+    measureContainer(800, 800);
+    expect(latest.width).toMatchObject({ stop: "rail", contentSize: 400 });
+  });
+
+  it("goes back to where it rested, not a stop an interrupted drag passed", () => {
+    setup({
+      ...sidebar,
+      transition: false,
+      width: {
+        defaultStop: "wide",
+        stops: { hidden: 0, compact: 120, wide: 400 },
+      },
+    });
+    dragHandle("right", -280, 0, { release: false });
+    expect(latest.width?.stop).toBe("compact");
+    act(() => latest.setStop("hidden"));
+    expect(latest.dragging).toBeNull();
+    expect(latest.width).toMatchObject({ stop: "hidden", contentSize: 400 });
+    act(() => latest.toggle("hidden"));
+    expect(latest.width?.stop).toBe("wide");
+  });
+
+  it("drops a drag for the stop it started from, or a toggle where it is", () => {
+    const width = {
+      defaultStop: "wide",
+      stops: { hidden: 0, compact: 120, wide: 400 },
+    };
+    for (const back of [
+      () => latest.setStop("wide"),
+      () => latest.toggle("compact"),
+    ]) {
+      setup({ ...sidebar, transition: false, width });
+      dragHandle("right", -280, 0, { release: false });
+      expect(latest.width?.stop).toBe("compact");
+      act(back);
+      expect(latest.dragging).toBeNull();
+      expect(latest.width).toMatchObject({ stop: "wide", size: 400 });
+      cleanup();
+    }
+  });
+
+  it("lets a drag go on through a call that changes nothing", () => {
+    setup({
+      ...sidebar,
+      width: { defaultSize: 100, stops: { open: { min: 100, max: 500 } } },
+    });
+    dragHandle("right", 40, 0, { release: false });
+    act(() => latest.toggle("open"));
+    expect(latest.width?.size).toBe(140);
+    // Its height isn't resizable.
+    act(() => latest.setSize({ height: 100 }));
+    expect(latest.dragging).not.toBeNull();
+    expect(latest.width?.size).toBe(140);
+  });
+
+  it("lands a setSize from where an interrupted drag shows it", () => {
+    setup({
+      ...sidebar,
+      transition: false,
+      width: {
+        defaultStop: "closed",
+        stops: {
+          closed: { size: 0, onlyByName: true },
+          open: { min: 200, max: 500 },
+        },
+      },
+    });
+    dragHandle("right", 300, 0, { release: false });
+    expect(latest.width).toMatchObject({ stop: "open", size: 300 });
+    // Closed is reached only by name.
+    act(() => latest.setSize({ width: 0 }));
+    expect(latest.width).toMatchObject({ stop: "open", size: 200 });
+    expect(latest.getSnapshot().width?.from).toBe("closed");
+  });
+
+  it("fits content to each snap size", () => {
+    setup({
+      ...sidebar,
+      transition: false,
+      width: {
+        defaultStop: "small",
+        stops: { small: 240, medium: 400, large: 640 },
+      },
+    });
+    for (const stop of ["small", "medium", "large"] as const) {
+      act(() => latest.setStop(stop));
+      expect(latest.width?.contentSize).toBe(latest.width?.size);
+      expect(contentWidth()).toBe("initial");
+    }
+    // A toggle remembers a snap size as an open stop.
+    act(() => latest.setStop("medium"));
+    act(() => latest.toggle("small"));
+    act(() => latest.toggle("small"));
+    expect(latest.width?.stop).toBe("medium");
+  });
+
+  it("lays a preset inside a range out at its own size", () => {
+    setup({
+      ...sidebar,
+      transition: false,
+      width: {
+        defaultSize: 700,
+        stops: { open: { min: 200, max: 800 }, half: "50%" },
+      },
+    });
+    act(() => latest.setStop("half"));
+    expect(latest.width).toMatchObject({ size: 500, contentSize: 500 });
+  });
+
+  it("warns about a collapsed stop with no open stop to lay content out at", () => {
+    resetWarnings();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      setup({
+        ...sidebar,
+        width: {
+          defaultStop: "rail",
+          stops: { closed: 0, rail: { size: 56, collapsed: true } },
+        },
+      });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Stop "rail" is collapsed'),
+      );
+      expect(latest.width?.contentSize).toBe(56);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
@@ -546,11 +863,11 @@ describe("useResizable as a sidebar", () => {
     expect(element().dataset.dragging).toBeUndefined();
     expect(onChange).toHaveBeenCalledExactlyOnceWith(
       {
-        version: 2,
+        version: 3,
         width: {
           stop: "open",
           sizes: { open: { value: 330, unit: "px" } },
-          lastRange: "open",
+          lastOpen: "open",
         },
       } satisfies ResizableSnapshot,
       { cause: "drag" },
@@ -837,11 +1154,11 @@ describe("useResizable as a sidebar", () => {
 
     act(() =>
       latest.restore({
-        version: 2,
+        version: 3,
         width: {
           stop: "open",
           sizes: { open: { value: 220, unit: "px" } },
-          lastRange: "open",
+          lastOpen: "open",
         },
       }),
     );
@@ -1337,16 +1654,16 @@ describe("useResizable with named stops", () => {
 
 describe("useResizable persistence", () => {
   const at = (value: number) => ({
-    version: 2,
+    version: 3,
     width: {
       stop: "open",
       sizes: { open: { value, unit: "px" } },
-      lastRange: "open",
+      lastOpen: "open",
     },
   });
   const defaults = {
-    version: 2,
-    width: { stop: null, sizes: {}, lastRange: null },
+    version: 3,
+    width: { stop: null, sizes: {}, lastOpen: null },
   };
   const closable: UseResizableOptions = { ...sidebar, transition: false };
 
@@ -1383,7 +1700,7 @@ describe("useResizable persistence", () => {
     const onChange = vi.fn();
     const { storage, saved } = memoryStorage({
       a: at(320),
-      b: { version: 2, width: { stop: "closed", sizes: {}, lastRange: null } },
+      b: { version: 3, width: { stop: "closed", sizes: {}, lastOpen: null } },
     });
     const props = { ...sidebar, onChange };
     const { rerender } = setup({ ...props, persist: { key: "a", storage } });
@@ -2086,7 +2403,11 @@ describe("getClipProps", () => {
       ...sidebar,
       width: {
         defaultSize: 250,
-        stops: { closed: 0, rail: 56, open: { min: 200, max: 400 } },
+        stops: {
+          closed: 0,
+          rail: { size: 56, collapsed: true },
+          open: { min: 200, max: 400 },
+        },
       },
     });
     act(() => latest.setStop("rail"));
@@ -2094,6 +2415,31 @@ describe("getClipProps", () => {
     act(() => latest.setStop("closed"));
     expect(latest.animating).toBe(true);
     expect(slide().style.justifyContent).toBe("left");
+  });
+
+  it("slides closing from a rail that isn't collapsed, its content its own", async () => {
+    setup({
+      ...sidebar,
+      width: {
+        defaultSize: 250,
+        stops: { closed: 0, rail: 56, open: { min: 200, max: 400 } },
+      },
+    });
+    act(() => latest.setStop("rail"));
+    await finish();
+    expect(latest.width?.contentSize).toBe(56);
+    act(() => latest.setStop("closed"));
+    expect(slide().style.justifyContent).toBe("right");
+  });
+
+  it("slides a fixed-width drawer open, as one that opens into a range", () => {
+    setup({
+      ...sidebar,
+      width: { defaultStop: "closed", stops: { closed: 0, open: 320 } },
+    });
+    act(() => latest.setStop("open"));
+    expect(latest.animating).toBe(true);
+    expect(slide().style.justifyContent).toBe("right");
   });
 
   it("pins to the right for a right anchor, and slides to the left", () => {
@@ -2218,6 +2564,320 @@ describe("useResizable changes asked for before measurement", () => {
     act(() => latest.setSize({ width: 0 }));
     measureContainer();
     expect(latest.width).toMatchObject({ stop: "closed", size: 0 });
+  });
+});
+
+describe("useResizable toggled before measurement", () => {
+  const at = (width: UseResizableOptions["width"]): UseResizableOptions => ({
+    ...sidebar,
+    width,
+  });
+  /** Three stops, starting at the first, where `defaultSize` lands in 1000. */
+  const landsOnItself = at({
+    defaultSize: "50%",
+    defaultStop: "half",
+    stops: { half: { size: 500, collapsed: true }, small: 200, wide: 800 },
+  });
+
+  /** What `asks` leads to, asked for before measuring, or after. */
+  function outcome(options: UseResizableOptions, asks: () => void) {
+    const run = (early: boolean) => {
+      const { unmount } = render(<Box {...options} transition={false} />);
+      if (!early) measureContainer();
+      asks();
+      if (early) measureContainer();
+      const { stop, size, contentSize, contentStop, previousStop } =
+        latest.width!;
+      const saved = latest.getSnapshot().width;
+      unmount();
+      return { stop, size, contentSize, contentStop, previousStop, saved };
+    };
+    const early = run(true);
+    expect(early).toEqual(run(false));
+    return early;
+  }
+  const toggle = (stop: string) => act(() => latest.toggle(stop));
+
+  it("opens when defaultSize only turns out to land on the stop", () => {
+    expect(outcome(landsOnItself, () => toggle("half"))).toMatchObject({
+      stop: "wide",
+      size: 800,
+    });
+  });
+
+  it("goes to the roomiest stop, not the first written", () => {
+    const options = at({
+      defaultStop: "closed",
+      stops: { closed: 0, small: "20%", wide: "60%" },
+    });
+    expect(outcome(options, () => toggle("closed")).stop).toBe("wide");
+  });
+
+  it("counts where it starts, when only defaultSize says", () => {
+    const options = at({ defaultSize: 0, stops: { closed: 0, open: 300 } });
+    expect(outcome(options, () => toggle("closed")).stop).toBe("open");
+  });
+
+  it("goes back to a larger stop it came from, before the last open one", () => {
+    const options = at({
+      defaultStop: "open",
+      stops: {
+        closed: 0,
+        rail: { size: 56, collapsed: true },
+        open: { min: 200 },
+      },
+    });
+    const hide = () => {
+      act(() => latest.setStop("rail"));
+      act(() => latest.setStop("closed"));
+      toggle("closed");
+    };
+    expect(outcome(options, hide).stop).toBe("rail");
+  });
+
+  it("applies what's asked for around a waiting toggle in order", () => {
+    const setSize = (width: number) => act(() => latest.setSize({ width }));
+    const setStop = (stop: string) => act(() => latest.setStop(stop));
+    const run = (...asks: (() => void)[]) =>
+      outcome(landsOnItself, () => asks.forEach((ask) => ask())).stop;
+    const half = () => toggle("half");
+    expect(run(half, half)).toBe("half");
+    expect(run(half, half, half)).toBe("wide");
+    expect(run(half, () => setStop("small"))).toBe("small");
+    expect(run(half, () => setSize(200))).toBe("small");
+    expect(run(() => setSize(200), half)).toBe("half");
+    expect(run(half, () => act(() => latest.reset("width")))).toBe("half");
+  });
+
+  it("comes before what's asked for as the measurement is heard of", () => {
+    const remote = createResizableRemote<UseResizableOptions>();
+    let asked = false;
+    remote.subscribe(() => {
+      if (asked || remote.current?.getView().width?.size == null) return;
+      asked = true;
+      remote.current.setSize({ width: 0 });
+    });
+    const options = at({
+      defaultStop: "small",
+      stops: {
+        hidden: 0,
+        small: { min: 50, max: 100 },
+        big: { min: 200, max: 500 },
+      },
+    });
+    render(<Box {...options} transition={false} remote={remote} />);
+    toggle("small");
+    measureContainer();
+    expect(asked).toBe(true);
+    expect(latest.width?.stop).toBe("hidden");
+    expect(latest.getSnapshot().width).toMatchObject({
+      lastOpen: "big",
+      from: "big",
+    });
+  });
+
+  it("applies the rest when onChange throws for one", () => {
+    const onChange = vi.fn(() => {
+      throw new Error("from onChange");
+    });
+    const options = at({
+      defaultSize: 400,
+      stops: { hidden: 0, rail: { size: 56, collapsed: true }, wide: 400 },
+    });
+    render(<Box {...options} onChange={onChange} />);
+    toggle("rail");
+    act(() => latest.setStop("hidden"));
+    expect(() => measureContainer()).toThrow("from onChange");
+    expect(onChange).toHaveBeenCalledTimes(2);
+    // From the store: the throw cut the render short.
+    expect(latest.getSnapshot().width).toMatchObject({
+      stop: "hidden",
+      from: "rail",
+    });
+  });
+
+  it("ignores a size for a dimension that wasn't resizable when asked", () => {
+    const { rerender } = render(<Box {...sidebar} anchor="top-left" />);
+    act(() => latest.setSize({ width: 300, height: 300 }));
+    rerender(
+      <Box {...sidebar} anchor="top-left" height={{ defaultSize: 75 }} />,
+    );
+    measureContainer();
+    expect(latest.width?.size).toBe(300);
+    expect(latest.height?.size).toBe(75);
+  });
+
+  it("drops what's waiting when everything is reset", () => {
+    render(<Box {...landsOnItself} />);
+    toggle("half");
+    act(() => latest.reset());
+    measureContainer();
+    expect(latest.width?.stop).toBe("half");
+  });
+
+  it("remembers each stop it went through, for the content shown at 0", () => {
+    const options = at({
+      defaultSize: 400,
+      stops: { hidden: 0, rail: { size: 56, collapsed: true }, wide: 400 },
+    });
+    const hide = () => {
+      toggle("rail");
+      act(() => latest.setStop("hidden"));
+    };
+    expect(outcome(options, hide)).toMatchObject({
+      stop: "hidden",
+      previousStop: "rail",
+      contentStop: "rail",
+    });
+  });
+
+  it("keeps the size an earlier setSize gave a range", () => {
+    const options = at({
+      defaultStop: "hidden",
+      stops: {
+        hidden: 0,
+        small: { min: 50, max: 100 },
+        big: { min: 200, max: 500 },
+      },
+    });
+    const sizes = () => {
+      act(() => latest.setSize({ width: 84 }));
+      act(() => latest.setSize({ width: 310 }));
+      toggle("small");
+    };
+    expect(outcome(options, sizes)).toMatchObject({ stop: "small", size: 84 });
+  });
+
+  it("waits, across both dimensions, if where one starts isn't known", () => {
+    const stops = {
+      hidden: 0,
+      rail: { size: 56, collapsed: true },
+      wide: 400,
+    };
+    render(
+      <Box
+        anchor="top-left"
+        width={{ defaultSize: 56, stops }}
+        height={{ defaultStop: "wide", stops }}
+        transition={false}
+      />,
+    );
+    act(() => latest.toggle("hidden"));
+    measureContainer();
+    expect(latest.width).toMatchObject({ stop: "hidden", contentStop: "rail" });
+    expect(latest.height).toMatchObject({
+      stop: "hidden",
+      contentStop: "wide",
+    });
+  });
+
+  it("leads where the same calls do once measured, whatever they are", () => {
+    // Deterministic, so a failure repeats.
+    let seed = 7;
+    const pick = <T,>(from: readonly T[]): T => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return from[Math.floor((seed / 2147483648) * from.length)];
+    };
+    const stops = {
+      hidden: 0,
+      rail: { size: "6%", collapsed: true },
+      fixed: "30%",
+      open: { min: 200, max: "50%" },
+      full: { size: "100%", onlyByName: true },
+    } as const;
+    const names = Object.keys(stops) as (keyof typeof stops)[];
+    for (let run = 0; run < 400; run++) {
+      const options = at({
+        defaultStop: pick(names),
+        ...(pick([true, false]) && { defaultSize: pick([0, 60, "30%", 350]) }),
+        stops,
+      });
+      const calls = Array.from({ length: 1 + (run % 5) }, () => ({
+        kind: pick(["toggle", "toggle", "setStop", "setSize", "reset"]),
+        stop: pick(names),
+        size: pick([0, 60, 250, "30%", "45%", 2000] as const),
+      }));
+      outcome(options, () => {
+        for (const { kind, stop, size } of calls) {
+          act(() => {
+            if (kind === "toggle") latest.toggle(stop);
+            else if (kind === "setStop") latest.setStop(stop);
+            else if (kind === "setSize") latest.setSize({ width: size });
+            else latest.reset("width");
+          });
+        }
+      });
+    }
+  });
+
+  it("decides once for both dimensions, as when measured", () => {
+    const stops = {
+      small: { size: 100, collapsed: true },
+      a: "30%",
+      b: "50%",
+    } as const;
+    render(
+      <Box
+        anchor="top-left"
+        width={{ defaultStop: "small", stops }}
+        height={{ defaultStop: "small", stops }}
+        transition={false}
+      />,
+    );
+    act(() => latest.toggle("small"));
+    act(() => latest.setStop("small", "width"));
+    measureContainer(1000, 800);
+    expect(latest.width?.stop).toBe("small");
+    expect(latest.height).toMatchObject({ stop: "b", size: 400 });
+  });
+
+  it("applies at once when where it goes is certain", () => {
+    const options = at({
+      defaultStop: "closed",
+      stops: { closed: 0, open: 300 },
+    });
+    render(<Box {...options} />);
+    toggle("closed");
+    expect(latest.width?.stop).toBe("open");
+    toggle("closed");
+    expect(latest.width?.stop).toBe("closed");
+    measureContainer();
+    expect(latest.width?.stop).toBe("closed");
+  });
+
+  it("drops it for a restored snapshot, and skips a stop that's gone since", () => {
+    const { unmount } = render(<Box {...landsOnItself} />);
+    toggle("half");
+    act(() =>
+      latest.restore({
+        version: 3,
+        width: { stop: "small", sizes: {}, lastOpen: "small" },
+      }),
+    );
+    measureContainer();
+    expect(latest.width?.stop).toBe("small");
+    unmount();
+
+    const { rerender } = render(<Box {...landsOnItself} />);
+    toggle("half");
+    rerender(
+      <Box
+        {...at({ defaultStop: "small", stops: { small: 200, wide: 800 } })}
+      />,
+    );
+    measureContainer();
+    expect(latest.width).toMatchObject({ stop: "wide", size: 800 });
+  });
+
+  it("reports one change, without animating", () => {
+    const onChange = vi.fn();
+    render(<Box {...landsOnItself} onChange={onChange} />);
+    toggle("half");
+    expect(onChange).not.toHaveBeenCalled();
+    measureContainer();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(expect.anything(), { cause: "stop" });
+    expect(latest.animating).toBe(false);
   });
 });
 

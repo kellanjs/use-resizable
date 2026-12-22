@@ -13,7 +13,7 @@
 import type { CSSProperties } from "react";
 
 import { own, setOwn } from "./own.js";
-import { type TrackConfig, ZERO, isRangeStop, isZeroStop } from "./stops.js";
+import { type TrackConfig, ZERO, isOpenStop, isZeroStop } from "./stops.js";
 
 /** The parts of a model's state that sliding works with. */
 export interface SlidingState {
@@ -51,8 +51,9 @@ export interface SlidingPart {
 
 /**
  * Whether a change from `from` to `to` asks for content to slide: closing
- * to 0 (from any stop, a rail too), or opening from 0 into a range. Not
- * into a rail, or within a stop: content that slid there would rest
+ * to 0 (from any stop, a rail too), or opening from 0 into an open stop
+ * (see `isOpenStop`). Not into a rail (a collapsed stop), or within a
+ * stop: content that slid there would rest
  * pinned to the moving edge, and jump to the anchored one. Which edge it
  * slides with is decided as the change begins (see `recordSliding`), which
  * covers instead where sliding would move content already on screen.
@@ -64,7 +65,7 @@ export function slidesBetween(
 ): boolean {
   return (
     (isZeroStop(config, to) && !isZeroStop(config, from)) ||
-    (isZeroStop(config, from) && to !== null && isRangeStop(config, to))
+    (isZeroStop(config, from) && isOpenStop(config, to))
   );
 }
 
@@ -75,7 +76,8 @@ export function slidesBetween(
  * animation of its release.
  *
  * Each part wants to slide for a change that closes it to 0 or opens it
- * from 0 into a range (`slidesBetween`), or for a drag, if it starts at 0.
+ * from 0 into an open stop (`slidesBetween`), or for a drag, if it starts
+ * at 0.
  * It gets the edge that moves what's shown least: where its content is
  * now (by the edge in force: the change it interrupts, or the anchored
  * edge at rest), against where each edge puts it as the change begins

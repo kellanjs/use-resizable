@@ -55,7 +55,8 @@ interface ChildSizeOptions extends TrackOptions {
   defaultSize?: SizeValue;
   /**
    * The stop to start at. Defaults to wherever `defaultSize` lands, or for a
-   * child without one, its roomiest stop (the one reaching furthest).
+   * child without one, its roomiest open stop a drag can reach (see
+   * "Moving between stops" in the README for the rest of the order).
    */
   defaultStop?: string;
   /**

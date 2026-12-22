@@ -179,8 +179,8 @@ export interface Resizable extends ResizableView {
   /**
    * Spread onto a wrapper inside the element, around its content (not its
    * handles: keep them beside it), to lay the content out at the content size:
-   * at rest at a rail or 0, the size of the range it goes back to; on its way
-   * to one, the size it had as it left; carried on from an interrupted change,
+   * at rest at a collapsed stop (a rail, or 0), the size of the open stop it
+   * goes back to; on its way to one, the size it had as it left; carried on from an interrupted change,
    * the size it was laid out at; and with `reflow: "once"`, through a drag at
    * the size it had, and through an animated change at the larger of its sizes
    * before and after, until it's over. Clip a layer inside the element

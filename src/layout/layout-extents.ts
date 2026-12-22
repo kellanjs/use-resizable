@@ -19,11 +19,11 @@ import {
   type Stop,
   type Track,
   findStop,
+  homeOf,
   isPoint,
   isRangeStop,
   land,
   resolveTrack,
-  roomiest,
   within,
 } from "../foundation/stops.js";
 import type { LayoutState } from "./layout-config.js";
@@ -60,18 +60,37 @@ export function stopNameOf(
 }
 
 /**
- * Where a node goes without a stop of its own: where its default size lands,
- * or its roomiest stop if it has no default size.
+ * A child's home in `track`: where its `defaultSize` lands, or without one,
+ * its roomiest open stop (see `homeOf`). Where it starts without a
+ * `defaultStop`, and where it goes when its stop is no longer configured
+ * or a toggle has nowhere better to go.
  */
+export function homeIn(
+  state: LayoutState,
+  node: ChildNode,
+  parent: GroupNode,
+  track: Track,
+): Stop {
+  const size =
+    node.defaultSize && resolveSize(node.defaultSize, contextOf(state, parent));
+  const landed = size == null ? undefined : land(track, size, null).stop;
+  return (
+    (landed == null ? undefined : findStop(track, landed)) ?? homeOf(track)
+  );
+}
+
+/** A child's home (see `homeIn`) in its own track. */
 export function homeStop(
   state: LayoutState,
   node: ChildNode,
   parent: GroupNode,
 ): string {
-  const context = contextOf(state, parent);
-  const track = resolveTrack(node, context);
-  const size = node.defaultSize && resolveSize(node.defaultSize, context);
-  return size == null ? roomiest(track).name : land(track, size, null).stop;
+  return homeIn(
+    state,
+    node,
+    parent,
+    resolveTrack(node, contextOf(state, parent)),
+  ).name;
 }
 
 /** The size a node takes in a range stop it hasn't been in yet. */
@@ -109,7 +128,8 @@ export function extentOf(
   if (axis === parent.axis) {
     const track = ownTrack(node, contextOf(state, parent));
     const stop =
-      findStop(track, stopFor(state, node, parent, reading)) ?? roomiest(track);
+      findStop(track, stopFor(state, node, parent, reading)) ??
+      homeIn(state, node, parent, track);
     // A node at a point is exactly that size: one its options make a
     // point (a range of `%`s is one only in no space at all, where it
     // still can't be smaller than its children need).

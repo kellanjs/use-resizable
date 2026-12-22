@@ -12,7 +12,6 @@ import {
   isPoint,
   isRangeStop,
   resolveTrack,
-  roomiest,
   within,
 } from "../foundation/stops.js";
 import type {
@@ -26,6 +25,7 @@ import {
   contextOf,
   fallbackSize,
   heldStop,
+  homeIn,
   keptSize,
   reachesDown,
   stopNameOf,
@@ -135,9 +135,10 @@ export function fittedItems(
 
   const items = group.children.map((child): GroupItem => {
     const track = trackOf(state, child, group, reading);
-    // A stop that's no longer configured falls back to the roomiest one.
+    // A stop that's no longer configured falls back to home (see `homeIn`).
     const stop =
-      findStop(track, stopNameOf(state, child, group)) ?? roomiest(track);
+      findStop(track, stopNameOf(state, child, group)) ??
+      homeIn(state, child, group, track);
     const size =
       own(own(state.places, child.id)?.sizes, stop.name) ??
       newcomers.get(child.id) ??
@@ -399,6 +400,7 @@ export function holdingLocked(
     return stop
       ? {
           ...item,
+          fullTrack: item.fullTrack ?? item.track,
           track: [
             {
               ...stop,

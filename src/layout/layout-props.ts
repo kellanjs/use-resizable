@@ -22,7 +22,7 @@ import {
   timingVariables,
 } from "../foundation/props.js";
 import { forReact } from "../foundation/react-ref.js";
-import { ZERO, isRangeStop } from "../foundation/stops.js";
+import { ZERO, isOpenStop } from "../foundation/stops.js";
 import { warnOnce } from "../foundation/warn.js";
 import {
   cellArea,
@@ -208,9 +208,9 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
    * and whether its content is held (see `holds`): only while every track
    * it spans is, so a cell resized because one of them opens or closes
    * reflows with its edge, as a child resized within its stop does. A
-   * track at a point (closed, or a rail) adds its content size only if
-   * they all are: with any in a range, the cell is open, and that track
-   * adds what it shows, not the range it would go back to.
+   * track at a collapsed stop (closed, or a rail) adds its content size
+   * only if they all are: with any at an open stop, the cell is open, and
+   * that track adds what it shows, not the open stop it would go back to.
    */
   const cellSize = (
     cell: CellNode,
@@ -221,7 +221,7 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
     const laidOut = tracks.map((track) => content.nodes.get(track.id));
     const open = tracks.some((track, index) => {
       const stop = laidOut[index]?.stop;
-      return stop != null && isRangeStop(track, stop);
+      return stop != null && isOpenStop(track, stop);
     });
     let size = between;
     let contentSize = between;
@@ -230,11 +230,12 @@ export function layoutOf<const L extends LayoutOptions["layout"]>(
       if (rendering?.drawn == null || rendering.contentSize == null) {
         return null;
       }
-      const atPoint =
-        rendering.stop == null || !isRangeStop(track, rendering.stop);
+      const collapsed =
+        rendering.stop == null || !isOpenStop(track, rendering.stop);
       // As drawn: a grid past its space squeezes its tracks.
       size += rendering.drawn;
-      contentSize += open && atPoint ? rendering.drawn : rendering.contentSize;
+      contentSize +=
+        open && collapsed ? rendering.drawn : rendering.contentSize;
     }
     return {
       size,

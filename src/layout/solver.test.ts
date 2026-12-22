@@ -17,6 +17,7 @@ const open = (min = 100, max = Infinity): Stop => ({
   onlyByName: false,
   stretches: { larger: true, smaller: true },
   endsDrag: false,
+  collapsed: false,
 });
 const point = (
   name: string,
@@ -30,6 +31,7 @@ const point = (
   onlyByName: false,
   stretches: { larger: false, smaller: false },
   endsDrag: false,
+  collapsed: size === 0,
   ...extra,
 });
 const sorted = (stops: Stop[]) =>

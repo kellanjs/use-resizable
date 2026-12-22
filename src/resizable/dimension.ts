@@ -39,17 +39,21 @@ import {
   contentStopOf,
   enterTarget,
   findStop,
+  guessHome,
+  homeOf,
   isNamed,
+  isOpenStop,
   isPoint,
   isRangeStop,
+  isZeroStop,
   land,
   nextStop,
+  openTarget,
   parseTrackOptions,
   reach,
   reachable,
   resolveTrack,
-  roomiest,
-  toggleBack,
+  toggleTarget,
   warnIfDefaultJumps,
   within,
 } from "../foundation/stops.js";
@@ -84,11 +88,14 @@ export interface DimensionState {
   readonly stop: string | null;
   /** The size it was last given in each range stop. */
   readonly sizes: Readonly<Record<string, Size>>;
-  /** The last range stop it was in, which `toggle` returns to. */
-  readonly lastRange: string | null;
+  /**
+   * The last open stop it was in (see `isOpenStop`): what its content is
+   * laid out at while it's collapsed, and where `toggle` returns to.
+   */
+  readonly lastOpen: string | null;
   /**
    * The stop it was in before its latest committed change of stop (not the
-   * ones a drag passed through), for `toggle` (see `toggleBack`).
+   * ones a drag passed through), for `toggle` (see `toggleTarget`).
    */
   readonly from?: string | null;
 }
@@ -120,12 +127,18 @@ export interface DimensionRendering {
   readonly css: string;
   /**
    * The size to lay content out at, or `null` before measurement: the size
-   * while it's in a range, and at a point (a rail, or 0) the size of the
-   * range it would go back to (see `contentSizeOf`).
+   * at an open stop, and at a collapsed one (a rail, or 0) the size of the
+   * open stop its content belongs to (see `contentSizeOf`).
    */
   readonly contentSize: number | null;
   /** The stop whose content to show (see `contentStopOf`). */
   readonly contentStop: string | null;
+  /**
+   * The stop it goes back to when it has nowhere better to be (see
+   * `homeStop`), with where `defaultSize` lands worked out; `null` before
+   * measurement.
+   */
+  readonly home: string | null;
 }
 
 export function parseDimension(
@@ -157,22 +170,18 @@ export function parseDimension(
 }
 
 export function initialDimension(config: DimensionConfig): DimensionState {
-  return { stop: config.defaultStop, sizes: {}, lastRange: null };
+  return { stop: config.defaultStop, sizes: {}, lastOpen: null };
 }
 
 /**
  * The stop a dimension goes back to when it has nowhere better to be (a
- * toggle with no range to return to, a stop that's no longer configured):
- * where `defaultSize` lands, which `null` stands for, or without one, its
- * roomiest stop.
+ * toggle with nowhere else to go, a stop that's no longer configured):
+ * where `defaultSize` lands, which `null` stands for, or without one, the
+ * roomiest of its open stops (see `homeOf`).
  */
-function homeStop(config: DimensionConfig, track: Track | null): string | null {
+function homeStop(config: DimensionConfig, track: Track): string | null {
   if (config.defaultSize) return null;
-  if (track) return roomiest(track).name;
-  return (
-    config.stops.find((stop) => stop.size === null)?.name ??
-    config.stops[0].name
-  );
+  return homeOf(track).name;
 }
 
 /**
@@ -226,12 +235,11 @@ export function renderDimension(
       stop,
       track: null,
       contentSize: null,
-      contentStop: contentStopOf(
-        config,
-        stop,
-        previous,
-        state.lastRange ?? homeStop(config, null),
-      ),
+      contentStop: contentStopOf(config, stop, previous, [
+        isOpenStop(config, state.lastOpen) ? state.lastOpen : null,
+        guessHome(config),
+      ]),
+      home: null,
       css: known?.size
         ? // At 0 it's 0 whatever the maximum (and reads as zero).
           known.size.value === 0
@@ -259,23 +267,23 @@ export function renderDimension(
         drag.reached ?? rest.stop,
       )
     : rest;
-  // Where a toggle would go back to: its last range, or else its home stop
-  // (`null` standing for where `defaultSize` lands).
-  const home = homeStop(config, track);
-  const back =
-    state.lastRange ??
-    home ??
+  // Its home stop, with `null` (where `defaultSize` lands) worked out.
+  const home =
+    homeStop(config, track) ??
     land(
       track,
       (config.defaultSize && resolveSize(config.defaultSize, context)) ?? 0,
       null,
     ).stop;
+  // The open stop its content belongs to: the one it rests at, while a
+  // drag shows it elsewhere, else the last it was in, else home.
+  const target = openTarget(track, [rest.stop, state.lastOpen, home]);
   const contentSize = contentSizeOf(
     config,
     track,
     stop,
     size,
-    back,
+    target,
     (range) => {
       const spec = own(state.sizes, range.name) ?? config.defaultSize;
       return within(range, (spec && resolveSize(spec, context)) ?? range.min);
@@ -287,15 +295,16 @@ export function renderDimension(
     track,
     css: `${size}px`,
     contentSize,
-    contentStop: contentStopOf(config, stop, previous, back),
+    contentStop: contentStopOf(config, stop, previous, [target?.name, home]),
+    home,
   };
 }
 
 /**
  * Moves the state to `stop`. A range remembers `size` when given (as it was
  * given, so `setSize("30%")` stays relative). `current` is the stop it's
- * leaving: it's recorded as where it came from (`from`), and if it's a
- * range, as the last range (where toggling goes back to).
+ * leaving: it's recorded as where it came from (`from`). The last open stop
+ * is `stop` if that's open, else `current` if that is.
  */
 export function moveTo(
   config: DimensionConfig,
@@ -304,27 +313,29 @@ export function moveTo(
   stop: string,
   size?: Size,
 ): DimensionState {
-  const lastRange =
-    current !== null && isRangeStop(config, current)
+  const lastOpen = isOpenStop(config, stop)
+    ? stop
+    : isOpenStop(config, current)
       ? current
-      : state.lastRange;
+      : state.lastOpen;
   const from = current !== null && current !== stop ? current : state.from;
   if (!isRangeStop(config, stop)) {
-    return { ...state, stop, lastRange, from };
+    return { ...state, stop, lastOpen, from };
   }
   return {
     stop,
     sizes: size ? { ...state.sizes, [stop]: size } : state.sizes,
-    lastRange: stop,
+    lastOpen,
     from,
   };
 }
 
 /**
  * Toggles `stop`: goes there, or if it's already there, back (see
- * `toggleBack`: where it came from if that's larger, else the last range it
- * was in), or if there's nowhere to go back to, its home stop (see
- * `homeStop`).
+ * `toggleTarget`: where it came from if that's larger, else the last open
+ * stop, else home, else wherever else there is). `home` is the rendering's
+ * (see `DimensionRendering`). Before measurement, only where that's certain
+ * (see `knownToggle`); otherwise `state` itself.
  */
 export function toggleStop(
   config: DimensionConfig,
@@ -332,13 +343,56 @@ export function toggleStop(
   current: string | null,
   stop: string,
   track: Track | null,
+  home: string | null,
 ): DimensionState {
   if (current !== stop) return moveTo(config, state, current, stop);
-  const back = toggleBack(track, stop, state.from, state.lastRange);
-  if (back !== null) return moveTo(config, state, current, back);
-  const home = homeStop(config, track);
-  if (home === null) return { ...state, stop: null };
-  return home === stop ? state : moveTo(config, state, current, home);
+  if (!track) {
+    const known = knownToggle(config, state, stop);
+    return known === null ? state : moveTo(config, state, current, known);
+  }
+  const target = toggleTarget(
+    track,
+    stop,
+    state.from,
+    state.lastOpen,
+    home ?? homeOf(track).name,
+  );
+  return target === null ? state : moveTo(config, state, current, target);
+}
+
+/**
+ * Where toggling `stop` off goes, when that's certain before measuring:
+ * where `toggleTarget` would go whatever the sizes turn out to be. `null`
+ * if it depends on them (the toggle waits: see `togglesNow`).
+ */
+export function knownToggle(
+  config: DimensionConfig,
+  state: DimensionState,
+  stop: string,
+): string | null {
+  const others = config.stops.filter((candidate) => candidate.name !== stop);
+  const find = (name: string | null | undefined) =>
+    others.find((candidate) => candidate.name === name);
+  const open = others.filter((candidate) => !candidate.collapsed);
+  // A last open stop is next after where it came from. Without one, a
+  // collapsed stop's only open one is, as its home, or whatever its home if
+  // there's no other stop (`defaultSize` may land in any).
+  const last = find(state.lastOpen);
+  const next =
+    last && !last.collapsed
+      ? last
+      : open.length === 1 &&
+          !isOpenStop(config, stop) &&
+          (!config.defaultSize || others.length === 1)
+        ? open[0]
+        : null;
+  if (!next) return null;
+  // Where it came from is first, if it's larger, which only a stop at 0
+  // or one that's gone can't be.
+  const came = find(state.from);
+  return !came || came === next || isZeroStop(config, came.name)
+    ? next.name
+    : null;
 }
 
 /** The state a finished drag leaves behind, without the elastic stretch. */
@@ -391,7 +445,14 @@ export function applyKey(
     case "toggle": {
       const target = enterTarget(config, draggable);
       if (target === null) return state;
-      return toggleStop(config, state, current.name, target, track);
+      return toggleStop(
+        config,
+        state,
+        current.name,
+        target,
+        track,
+        rendering.home,
+      );
     }
     // Home and End: the smallest and largest sizes reachable from here (the
     // current stop counts, even if it's `onlyByName`), as aria-valuemin/max say.
@@ -448,7 +509,7 @@ export function sameDimensionState(
   const names = new Set([...Object.keys(a.sizes), ...Object.keys(b.sizes)]);
   return (
     a.stop === b.stop &&
-    a.lastRange === b.lastRange &&
+    a.lastOpen === b.lastOpen &&
     (a.from ?? null) === (b.from ?? null) &&
     [...names].every((name) => sameSize(own(a.sizes, name), own(b.sizes, name)))
   );
@@ -457,14 +518,15 @@ export function sameDimensionState(
 /** Checks untrusted data (e.g. from storage) before it's restored. */
 export function isDimensionState(value: unknown): value is DimensionState {
   if (typeof value !== "object" || value === null) return false;
-  const { stop, sizes, lastRange, from } = value as Record<string, unknown>;
+  const { stop, sizes, lastOpen, from } = value as Record<string, unknown>;
   const name = (field: unknown) => field === null || typeof field === "string";
   return (
     name(stop) &&
-    name(lastRange) &&
+    name(lastOpen) &&
     (from === undefined || name(from)) &&
     typeof sizes === "object" &&
     sizes !== null &&
+    !Array.isArray(sizes) &&
     Object.values(sizes).every((size) => isSize(size) && size.value >= 0)
   );
 }

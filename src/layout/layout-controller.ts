@@ -149,7 +149,10 @@ export interface LayoutController {
   setStop(id: string, stop: string): void;
   /**
    * Moves a child to `stop`, or if it's already there, back: to the stop it
-   * came from if that's a larger one, else to the last range it was in.
+   * came from if that's a larger one, else to the last open stop it was at
+   * (see `collapsed`), else to its home (where it opens first), else to the
+   * open stop its content is laid out at, else to the roomiest larger stop;
+   * with none, it stays.
    */
   toggle(id: string, stop: string): void;
   /**

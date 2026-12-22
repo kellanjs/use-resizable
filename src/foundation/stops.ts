@@ -6,7 +6,7 @@
  * ```ts
  * stops: {
  *   hidden: { size: 0, onlyByName: true },
- *   rail: "3.5rem",
+ *   rail: { size: "3.5rem", collapsed: true },
  *   open: { min: "12rem", max: ["28rem", "50%"] },
  * }
  * ```
@@ -14,6 +14,12 @@
  * A point resolves to equal bounds; a range stays a range even where its
  * resolved bounds meet (see `isRangeStop`). A track without `stops` has
  * one unnamed range, from `minSize` to `maxSize`.
+ *
+ * A stop is open (the content lives there, laid out at its size) unless
+ * it's collapsed: a point at 0, which shows nothing, or one marked
+ * `collapsed`, which shows part of content laid out at an open stop (see
+ * `isOpenStop`). Which it is decides where content is laid out and where
+ * toggles go back to, never a stop's size or where a drag lands.
  *
  * The rules, which every drag, key press and `setSize` goes through:
  *
@@ -106,12 +112,25 @@ export interface Stretches {
 /** One exact size. */
 export interface PointStopOptions extends StopBehaviour {
   size: SizeValue;
+  /**
+   * This stop shows a collapsed view of content laid out at an open stop:
+   * a rail that covers or crossfades the open content, or a toolbar folded
+   * to the button at its end. There the content keeps the size of the open
+   * stop it goes back to, rather than being laid out at this one, and it's
+   * never remembered as the last open stop a toggle goes back to (it can
+   * still be where one came from, or home). A point at 0 is always
+   * collapsed. Changes only the content, motion and toggles, never the
+   * stop's size.
+   */
+  collapsed?: boolean;
 }
 
 /** Any size from `min` (default 0) to `max` (default unbounded). */
 export interface RangeStopOptions extends StopBehaviour {
   min?: SizeBound;
   max?: SizeBound;
+  /** Ranges are always open: only a point can be `collapsed`. */
+  collapsed?: never;
 }
 
 /** A stop: a size (shorthand for a point), a point, or a range. */
@@ -155,6 +174,8 @@ export interface StopConfig {
   readonly onlyByName: boolean;
   readonly stretches: Stretches;
   readonly endsDrag: boolean;
+  /** A point at 0, or one marked `collapsed` (see `isOpenStop`). */
+  readonly collapsed: boolean;
 }
 
 export interface TrackConfig {
@@ -166,6 +187,7 @@ export interface TrackConfig {
 
 export function parseTrackOptions(options: TrackOptions): TrackConfig {
   const parsed = { stops: parseStops(options), wins: parseWins(options.wins) };
+  warnIfNothingOpen(parsed.stops);
   const { enterToggles } = options;
   return {
     ...parsed,
@@ -199,6 +221,7 @@ function parseStops(options: TrackOptions): StopConfig[] {
         onlyByName: false,
         stretches: BOTH_WAYS,
         endsDrag: false,
+        collapsed: false,
       },
     ];
   }
@@ -225,17 +248,29 @@ function parseStop(name: string, value: StopValue): StopConfig {
     onlyByName: options.onlyByName ?? false,
     endsDrag: options.endsDrag ?? false,
   };
-  const point = {
-    min: undefined,
-    max: undefined,
-    stretches: parseStopElastic(options.elastic ?? false),
+  const point = (size: Size, collapsed: boolean | undefined): StopConfig => {
+    // A point at 0 shows nothing: it can't be open.
+    if (size.value === 0 && collapsed === false) {
+      throw new Error(
+        `Stop "${name}" is at 0 with collapsed: false: a stop at 0 shows nothing, so it's always collapsed.`,
+      );
+    }
+    return {
+      ...base,
+      size,
+      min: undefined,
+      max: undefined,
+      stretches: parseStopElastic(options.elastic ?? false),
+      collapsed: size.value === 0 || (collapsed ?? false),
+    };
   };
 
-  if (typeof value !== "object") {
-    return { ...base, ...point, size: parseSize(value) };
-  }
-  if ("size" in value) {
-    return { ...base, ...point, size: parseSize(value.size) };
+  if (typeof value !== "object") return point(parseSize(value), undefined);
+  if ("size" in value) return point(parseSize(value.size), value.collapsed);
+  if ((value as { collapsed?: unknown }).collapsed !== undefined) {
+    throw new Error(
+      `Stop "${name}" is a range with collapsed: only a point can be collapsed (ranges are always open).`,
+    );
   }
   return {
     ...base,
@@ -243,7 +278,22 @@ function parseStop(name: string, value: StopValue): StopConfig {
     size: null,
     min: value.min === undefined ? undefined : parseBound(value.min),
     max: value.max === undefined ? undefined : parseBound(value.max),
+    collapsed: false,
   };
+}
+
+/**
+ * In development, warns about a stop marked `collapsed` on a track with no
+ * open stop: there's nothing for its content to be laid out at, so it's
+ * laid out at the collapsed size, as if it weren't marked.
+ */
+function warnIfNothingOpen(stops: readonly StopConfig[]) {
+  if (stops.some((stop) => !stop.collapsed)) return;
+  const marked = stops.find((stop) => stop.size !== null && stop.size.value);
+  if (!marked) return;
+  warnOnce(
+    `Stop "${marked.name}" is collapsed, but its track has no open stop (a range, or a point that isn't collapsed) for its content to be laid out at: the content is laid out at the collapsed size. Add an open stop, or leave collapsed off.`,
+  );
 }
 
 const BOTH_WAYS: Stretches = { larger: true, smaller: true };
@@ -330,6 +380,17 @@ export function isRangeStop(config: TrackConfig, name: string): boolean {
   return config.stops.find((stop) => stop.name === name)?.size === null;
 }
 
+/**
+ * Whether `name` is an open stop: one the content lives at, laid out at its
+ * size. Every stop is open but a collapsed one: a point at 0, or one marked
+ * `collapsed` (a rail that covers or crossfades the open content). `false`
+ * for a name that isn't one of the stops.
+ */
+export function isOpenStop(config: TrackConfig, name: string | null): boolean {
+  const stop = config.stops.find((candidate) => candidate.name === name);
+  return stop !== undefined && !stop.collapsed;
+}
+
 /** Whether the track has named stops (rather than one unnamed range). */
 export function isNamed(config: TrackConfig): boolean {
   return config.stops[0]?.name !== UNNAMED;
@@ -364,6 +425,8 @@ export interface Stop {
   readonly onlyByName: boolean;
   readonly stretches: Stretches;
   readonly endsDrag: boolean;
+  /** See `isOpenStop`. */
+  readonly collapsed: boolean;
 }
 
 /** A track's stops in pixels, sorted by `min`, then `max`. */
@@ -419,8 +482,8 @@ function resolveStop(
   wins: LimitWinner,
   bounds?: Limits,
 ): Stop {
-  const { name, pull, onlyByName, stretches, endsDrag } = stop;
-  const behaviour = { pull, onlyByName, stretches, endsDrag };
+  const { name, pull, onlyByName, stretches, endsDrag, collapsed } = stop;
+  const behaviour = { pull, onlyByName, stretches, endsDrag, collapsed };
   if (stop.size) {
     const size = Math.min(
       resolveSize(stop.size, context) ?? 0,
@@ -507,67 +570,158 @@ export function enterTarget(
 }
 
 /**
- * Where toggling `stop` off goes back to: the stop it was in before it went
- * there (`from`) if that's a larger one, so hiding a rail and showing it
- * again comes back to the rail; otherwise the last range it was in. `null`
- * when neither applies.
+ * The stop a track goes back to when it has nowhere better to be: the
+ * roomiest open stop a drag can reach, else the roomiest open stop, else
+ * the roomiest a drag can reach, else the roomiest. So a maximised
+ * `onlyByName` stop never wins over an ordinary open one, and a stop only a
+ * button opens is still found. (Each hook goes to where `defaultSize` lands
+ * instead, when there is one.)
  */
-export function toggleBack(
-  track: Track | null,
+export function homeOf(track: Track): Stop {
+  for (const prefers of HOME_PREFERENCES) {
+    const found = track.filter(prefers);
+    if (found.length > 0) return roomiest(found);
+  }
+  return roomiest(track);
+}
+
+/** Which stops home prefers, in order (see `homeOf`). */
+const HOME_PREFERENCES: readonly ((stop: {
+  readonly collapsed: boolean;
+  readonly onlyByName: boolean;
+}) => boolean)[] = [
+  (stop) => !stop.collapsed && !stop.onlyByName,
+  (stop) => !stop.collapsed,
+  (stop) => !stop.onlyByName,
+];
+
+/**
+ * Home before measuring, when sizes can't be compared (see `homeOf`): the
+ * first stop as written of the first kind home prefers that there is.
+ */
+export function guessHome(config: TrackConfig): string {
+  for (const prefers of HOME_PREFERENCES) {
+    const found = config.stops.find(prefers);
+    if (found) return found.name;
+  }
+  return config.stops[0].name;
+}
+
+/**
+ * The open stop a track's content belongs to while it's collapsed: the
+ * first of `preferred` (its last open stop, then its home) that's an open
+ * stop of the track, else the roomiest open stop a drag can reach, else the
+ * roomiest open stop. `null` with no open stop.
+ */
+export function openTarget(
+  track: Track,
+  preferred: readonly (string | null | undefined)[],
+): Stop | null {
+  for (const name of preferred) {
+    const stop = name == null ? undefined : findStop(track, name);
+    if (stop && !stop.collapsed) return stop;
+  }
+  const open = track.filter((stop) => !stop.collapsed);
+  if (open.length === 0) return null;
+  const ordinary = open.filter((stop) => !stop.onlyByName);
+  return roomiest(ordinary.length > 0 ? ordinary : open);
+}
+
+/**
+ * Where toggling `stop` off goes, when the track is already there:
+ *
+ * 1. the stop it was in before (`from`), if that's a larger one, so hiding
+ *    a rail and showing it again comes back to the rail;
+ * 2. the last open stop it was in (`lastOpen`);
+ * 3. its home stop (`home`);
+ * 4. the open stop its content belongs to (see `openTarget`);
+ * 5. the roomiest larger stop, one a drag can reach if there is one;
+ *
+ * skipping any that's `stop` itself or no longer one of the stops (and a
+ * last open stop that's collapsed now). `null` when there's nowhere to go.
+ */
+export function toggleTarget(
+  track: Track,
   stop: string,
   from: string | null | undefined,
-  lastRange: string | null,
+  lastOpen: string | null,
+  home: string | null,
 ): string | null {
-  if (from && from !== stop && track) {
-    const order = track.map((candidate) => candidate.name);
-    const at = order.indexOf(stop);
-    if (at >= 0 && order.indexOf(from) > at) return from;
+  const usable = (name: string | null | undefined): name is string =>
+    name != null && name !== stop && findStop(track, name) !== undefined;
+  const order = track.map((candidate) => candidate.name);
+  const at = order.indexOf(stop);
+  const current = findStop(track, stop);
+  const came = usable(from) ? findStop(track, from) : undefined;
+  // Larger: later in the track, and not the same size (where the order
+  // between them is only the order they're written in).
+  if (
+    came &&
+    current &&
+    order.indexOf(came.name) > at &&
+    (Math.abs(came.min - current.min) > EPSILON ||
+      Math.abs(came.max - current.max) > EPSILON)
+  ) {
+    return came.name;
   }
-  return lastRange !== null && lastRange !== stop ? lastRange : null;
+  // Checked open too: a snapshot from before the stop was marked collapsed
+  // (or options changed since) can name one.
+  if (usable(lastOpen) && !findStop(track, lastOpen)?.collapsed) {
+    return lastOpen;
+  }
+  if (usable(home)) return home;
+  const target = openTarget(track, [lastOpen, home]);
+  if (target && target.name !== stop) return target.name;
+  if (!current) return null;
+  const larger = track.filter(
+    (candidate) => candidate.max > current.max + EPSILON,
+  );
+  if (larger.length === 0) return null;
+  const ordinary = larger.filter((candidate) => !candidate.onlyByName);
+  return roomiest(ordinary.length > 0 ? ordinary : larger).name;
 }
 
 /**
  * The size content should be laid out at, so it doesn't squeeze while the
- * track is small: the size itself while it's in a range, and at a point (a
- * rail, or 0) the size of the range it would go back to, `back` (where a
- * toggle goes), or if that isn't a range, the roomiest range.
- * `remembered` gives a range's size. A range is one in the options, even
- * when its limits have met (a minimum and maximum in conflict): it's still
- * where the content goes back to.
+ * track is collapsed: the size itself at an open stop, and at a collapsed
+ * one (a rail, or 0) the larger of the size and `target`'s, the open stop
+ * the content belongs to (see `openTarget`): a point's size, or what
+ * `remembered` gives for a range. With no open stop, the size itself.
  */
 export function contentSizeOf(
   config: TrackConfig,
   track: Track,
   stop: string,
   size: number,
-  back: string | null,
+  target: Stop | null,
   remembered: (range: Stop) => number,
 ): number {
-  if (isRangeStop(config, stop)) return size;
-  const ranges = track.filter((candidate) =>
-    isRangeStop(config, candidate.name),
-  );
-  if (ranges.length === 0) return size;
-  const target =
-    ranges.find((candidate) => candidate.name === back) ?? roomiest(ranges);
-  return Math.max(size, remembered(target));
+  if (!findStop(track, stop)?.collapsed || !target) return size;
+  const open = isRangeStop(config, target.name)
+    ? remembered(target)
+    : target.max;
+  return Math.max(size, open);
 }
 
 /**
  * The stop whose content to show: `stop` itself, or at a point at 0, which
  * shows nothing, the stop it came from (`previous`), so the content leaves
- * with it. If that's unknown or also at 0, `back` (where a toggle would
- * bring it back to), and failing that, `stop`.
+ * with it. If that's unknown, gone or also at 0, the first of `fallbacks`
+ * (the open stop the content belongs to, then home) that's one of the
+ * stops and not at 0; failing those, `stop`.
  */
 export function contentStopOf(
   config: TrackConfig,
   stop: string | null,
   previous: string | null,
-  back: string | null,
+  fallbacks: readonly (string | null | undefined)[],
 ): string | null {
   if (!isZeroStop(config, stop)) return stop;
-  if (previous !== null && !isZeroStop(config, previous)) return previous;
-  return back ?? stop;
+  const shows = (name: string | null | undefined): name is string =>
+    name != null &&
+    config.stops.some((candidate) => candidate.name === name) &&
+    !isZeroStop(config, name);
+  return [previous, ...fallbacks].find(shows) ?? stop;
 }
 
 // --- Landing -----------------------------------------------------------------

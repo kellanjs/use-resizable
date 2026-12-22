@@ -34,6 +34,11 @@ import type { LayoutFill } from "./tree.js";
 /** One item in a group: its stops, and where it is now. */
 export interface GroupItem {
   readonly track: Track;
+  /**
+   * All its stops, where `track` is narrowed to the one it's held at (see
+   * `holdingLocked`).
+   */
+  readonly fullTrack?: Track;
   readonly size: number;
   /** The stop it's in. */
   readonly stop: string;
@@ -86,6 +91,7 @@ function stopOf(item: GroupItem): Stop {
       onlyByName: true,
       stretches: { larger: false, smaller: false },
       endsDrag: false,
+      collapsed: false,
     }
   );
 }

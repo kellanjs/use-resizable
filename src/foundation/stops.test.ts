@@ -11,16 +11,21 @@ import {
   defaultOutsideStops,
   dividingPoint,
   findStop,
+  guessHome,
   hasStopBeyond,
+  homeOf,
   isNamed,
+  isOpenStop,
   isZeroStop,
   land,
   nextStop,
+  openTarget,
   parseTrackOptions,
   reach,
   reachedStop,
   resolveTrack,
   roomiest,
+  toggleTarget,
 } from "./stops.js";
 
 const context = { containerSize: 1000, rootFontSize: 16, viewport: null };
@@ -31,7 +36,7 @@ const track = (options: TrackOptions, bounds?: { min: number; max: number }) =>
 const sidebarOptions = {
   stops: {
     open: { min: 200, max: 400 },
-    rail: 56,
+    rail: { size: 56, collapsed: true },
     hidden: { size: 0, onlyByName: true },
   },
 } satisfies TrackOptions;
@@ -53,6 +58,7 @@ describe("parsing stops", () => {
         onlyByName: false,
         stretches: { larger: true, smaller: true },
         endsDrag: false,
+        collapsed: false,
       },
     ]);
   });
@@ -69,7 +75,7 @@ describe("parsing stops", () => {
     expect(
       track({
         stops: {
-          rail: "3.5rem",
+          rail: { size: "3.5rem", collapsed: true },
           tall: { size: "10%", pull: 2 },
           open: { min: "12rem" },
         },
@@ -83,6 +89,7 @@ describe("parsing stops", () => {
         onlyByName: false,
         stretches: { larger: false, smaller: false },
         endsDrag: false,
+        collapsed: true,
       },
       {
         name: "tall",
@@ -92,6 +99,7 @@ describe("parsing stops", () => {
         onlyByName: false,
         stretches: { larger: false, smaller: false },
         endsDrag: false,
+        collapsed: false,
       },
       {
         name: "open",
@@ -101,8 +109,44 @@ describe("parsing stops", () => {
         onlyByName: false,
         stretches: { larger: true, smaller: true },
         endsDrag: false,
+        collapsed: false,
       },
     ]);
+  });
+
+  it("reads collapsed: points at 0 always, other points when marked", () => {
+    const config = parseTrackOptions({
+      stops: {
+        closed: 0,
+        gone: "0%",
+        rail: { size: 56, collapsed: true },
+        compact: 120,
+        open: { min: 200 },
+      },
+    });
+    const open = ["closed", "gone", "rail", "compact", "open", "missing"].map(
+      (name) => isOpenStop(config, name),
+    );
+    expect(open).toEqual([false, false, false, true, true, false]);
+    // Marking a point at 0 says what it is already.
+    expect(
+      isOpenStop(
+        parseTrackOptions({ stops: { closed: { size: 0, collapsed: true } } }),
+        "closed",
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses collapsed where it can't hold", () => {
+    expect(() =>
+      parseTrackOptions({ stops: { closed: { size: 0, collapsed: false } } }),
+    ).toThrow(/always collapsed/);
+    expect(() =>
+      parseTrackOptions({
+        // @ts-expect-error: only a point can be collapsed.
+        stops: { open: { min: 100, collapsed: true } },
+      }),
+    ).toThrow(/only a point can be collapsed/);
   });
 
   it("checks the stop enterToggles names", () => {
@@ -426,34 +470,198 @@ describe("neighbouring stops", () => {
   });
 });
 
+describe("open stops and where a track goes back to", () => {
+  /** A toolbar folded to its button, with a maximised size. */
+  const toolbar = track({
+    stops: {
+      closed: { size: 36, collapsed: true },
+      open: 300,
+      full: { size: "100%", onlyByName: true },
+    },
+  });
+
+  it("goes home to the roomiest open stop a drag can reach", () => {
+    expect(homeOf(sidebar).name).toBe("open");
+    // Not the maximised stop, which only a button reaches.
+    expect(homeOf(toolbar).name).toBe("open");
+    // An open stop only a button opens, when it's the only one.
+    expect(
+      homeOf(
+        track({ stops: { closed: 0, open: { size: 300, onlyByName: true } } }),
+      ).name,
+    ).toBe("open");
+    // No open stop: the roomiest a drag can reach.
+    expect(
+      homeOf(
+        track({ stops: { closed: 0, rail: { size: 56, collapsed: true } } }),
+      ).name,
+    ).toBe("rail");
+  });
+
+  it("finds the open stop content belongs to", () => {
+    const target = (preferred: (string | null)[]) =>
+      openTarget(toolbar, preferred)?.name;
+    expect(target(["full", "open"])).toBe("full");
+    // A collapsed or missing name doesn't count.
+    expect(target(["closed", "gone"])).toBe("open");
+    expect(target([null])).toBe("open");
+    expect(
+      openTarget(
+        track({ stops: { closed: 0, rail: { size: 56, collapsed: true } } }),
+        [],
+      ),
+    ).toBeNull();
+  });
+
+  describe("toggleTarget", () => {
+    const back = (
+      stop: string,
+      from: string | null,
+      lastOpen: string | null,
+      home: string | null,
+      on = sidebar,
+    ) => toggleTarget(on, stop, from, lastOpen, home);
+
+    it("goes back where it came from, if that's larger", () => {
+      expect(back("hidden", "rail", "open", "open")).toBe("rail");
+      // From a larger stop than where it came from: the last open stop.
+      expect(back("rail", "hidden", "open", "open")).toBe("open");
+    });
+
+    it("skips a last open stop that's collapsed now", () => {
+      // From a snapshot saved before the rail was marked collapsed.
+      expect(back("hidden", null, "rail", "open")).toBe("open");
+    });
+
+    it("then the last open stop, then home", () => {
+      expect(back("rail", null, "open", null)).toBe("open");
+      expect(back("rail", null, null, "open")).toBe("open");
+      // Neither may be the stop itself, or a stop that's gone.
+      expect(back("open", null, "open", "gone")).toBeNull();
+    });
+
+    it("then the open stop content belongs to, then the roomiest larger stop", () => {
+      // Home is the stop itself (where defaultSize lands): still opens.
+      expect(back("closed", null, null, "closed", toolbar)).toBe("open");
+      const points = track({ stops: { small: 10, large: 20 } });
+      // At an open stop that's home, with nothing remembered: the larger.
+      expect(back("small", null, "small", "small", points)).toBe("large");
+      // At the largest, nowhere to go.
+      expect(back("large", null, "large", "large", points)).toBeNull();
+    });
+
+    it("doesn't count a stop the same size as larger, however they're written", () => {
+      for (const stops of [
+        { a: 100, b: 100, home: 400 },
+        { b: 100, a: 100, home: 400 },
+      ]) {
+        const tied = track({ stops });
+        expect(toggleTarget(tied, "a", "b", null, "home")).toBe("home");
+        expect(toggleTarget(tied, "b", "a", null, "home")).toBe("home");
+      }
+    });
+  });
+});
+
+describe("guessHome", () => {
+  it("is home's first choice as written, sizes being unknown", () => {
+    const config = (stops: TrackOptions["stops"]) =>
+      parseTrackOptions({ stops });
+    expect(
+      guessHome(
+        config({
+          hidden: 0,
+          full: { size: "100%", onlyByName: true },
+          open: 300,
+        }),
+      ),
+    ).toBe("open");
+    // None open: one a drag can reach before one only a button reaches.
+    expect(
+      guessHome(
+        config({
+          pinned: { size: 48, collapsed: true, onlyByName: true },
+          rail: { size: 56, collapsed: true },
+        }),
+      ),
+    ).toBe("rail");
+  });
+});
+
 describe("contentSizeOf", () => {
   // The sidebar's open range remembers 300; others fall back to their min.
   const remembered = (range: Stop) => (range.name === "open" ? 300 : range.min);
   const config = parseTrackOptions(sidebarOptions);
-  const sizeOf = (stop: string, size: number, back: string | null) =>
-    contentSizeOf(config, sidebar, stop, size, back, remembered);
+  const sizeOf = (stop: string, size: number) =>
+    contentSizeOf(
+      config,
+      sidebar,
+      stop,
+      size,
+      openTarget(sidebar, ["open"]),
+      remembered,
+    );
 
-  it("is the size itself in a range", () => {
-    expect(sizeOf("open", 250, null)).toBe(250);
+  it("is the size itself at an open stop", () => {
+    expect(sizeOf("open", 250)).toBe(250);
   });
 
-  it("is the range's size at a point: the last range, else the roomiest", () => {
-    expect(sizeOf("rail", 56, "open")).toBe(300);
-    expect(sizeOf("hidden", 0, null)).toBe(300);
+  it("is the open stop's size at a collapsed one", () => {
+    expect(sizeOf("rail", 56)).toBe(300);
+    expect(sizeOf("hidden", 0)).toBe(300);
   });
 
-  it("is the size itself without any range", () => {
-    const options = { stops: { small: 10, large: 20 } };
+  it("is a point's own size when the open stop is a point", () => {
+    const options = {
+      stops: { closed: { size: 36, collapsed: true }, open: 300 },
+    } satisfies TrackOptions;
+    const points = track(options);
+    const of = (stop: string, size: number) =>
+      contentSizeOf(
+        parseTrackOptions(options),
+        points,
+        stop,
+        size,
+        openTarget(points, []),
+        remembered,
+      );
+    expect(of("closed", 36)).toBe(300);
+    expect(of("open", 300)).toBe(300);
+  });
+
+  it("is the size itself at every point that isn't collapsed", () => {
+    // Snap sizes: each is open, so content fits each.
+    const options = { stops: { small: 240, medium: 400, large: 640 } };
+    const snaps = track(options);
+    const of = (stop: string, size: number) =>
+      contentSizeOf(
+        parseTrackOptions(options),
+        snaps,
+        stop,
+        size,
+        openTarget(snaps, []),
+        remembered,
+      );
+    expect([of("small", 240), of("medium", 400), of("large", 640)]).toEqual([
+      240, 400, 640,
+    ]);
+  });
+
+  it("is the size itself with no open stop", () => {
+    const options = {
+      stops: { closed: 0, rail: { size: 56, collapsed: true } },
+    } satisfies TrackOptions;
+    const rails = track(options);
     expect(
       contentSizeOf(
         parseTrackOptions(options),
-        track(options),
-        "small",
-        10,
-        null,
+        rails,
+        "rail",
+        56,
+        openTarget(rails, []),
         remembered,
       ),
-    ).toBe(10);
+    ).toBe(56);
   });
 
   it("goes back to a range whose limits have met", () => {
@@ -470,7 +678,7 @@ describe("contentSizeOf", () => {
         squeezed,
         "closed",
         0,
-        "open",
+        openTarget(squeezed, ["open"]),
         (range) => range.min,
       ),
     ).toBe(100);
@@ -492,16 +700,19 @@ describe("contentStopOf", () => {
   });
 
   it("is the stop itself, unless that's a point at 0", () => {
-    expect(contentStopOf(config, "rail", "open", "open")).toBe("rail");
-    expect(contentStopOf(config, "open", "hidden", null)).toBe("open");
+    expect(contentStopOf(config, "rail", "open", ["open"])).toBe("rail");
+    expect(contentStopOf(config, "open", "hidden", [])).toBe("open");
   });
 
-  it("at 0, is the stop it came from, else where it would go back to", () => {
-    expect(contentStopOf(config, "hidden", "rail", "open")).toBe("rail");
-    expect(contentStopOf(config, "hidden", null, "open")).toBe("open");
-    // Coming from another stop at 0 says nothing about the content.
-    expect(contentStopOf(config, "hidden", "gone", "open")).toBe("open");
-    expect(contentStopOf(config, "hidden", null, null)).toBe("hidden");
+  it("at 0, is the stop it came from, else the first fallback that shows", () => {
+    expect(contentStopOf(config, "hidden", "rail", ["open"])).toBe("rail");
+    expect(contentStopOf(config, "hidden", null, ["open"])).toBe("open");
+    // Coming from another stop at 0, or one that's gone, says nothing
+    // about the content.
+    expect(contentStopOf(config, "hidden", "gone", ["open"])).toBe("open");
+    expect(contentStopOf(config, "hidden", "removed", ["open"])).toBe("open");
+    expect(contentStopOf(config, "hidden", null, [null, "rail"])).toBe("rail");
+    expect(contentStopOf(config, "hidden", null, [])).toBe("hidden");
   });
 });
 

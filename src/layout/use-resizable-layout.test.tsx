@@ -222,6 +222,7 @@ describe("useResizableLayout", () => {
       stop: "open",
       sizes: { open: 300 },
       lastRange: "open",
+      lastOpen: "open",
     });
     expect(onChange.mock.calls[0][1]).toEqual({ cause: "drag" });
   });
@@ -1413,6 +1414,185 @@ describe("useResizableLayout's content variables", () => {
   });
 });
 
+describe("useResizableLayout with open and collapsed stops", () => {
+  /** A toolbar folded to its button, beside an editor that takes the rest. */
+  const bar = (stops: LayoutElementOptions["stops"], defaultSize?: number) =>
+    ({
+      id: "bar",
+      defaultStop: "closed",
+      ...(defaultSize !== undefined && { defaultSize }),
+      stops,
+    }) as LayoutElementOptions;
+
+  async function folded(child: LayoutElementOptions) {
+    render(<Group layout={row(child, editor)} transition={false} />);
+    await report({ bar: 36, editor: 964 });
+  }
+
+  it("lays a folded toolbar's content out at its open size, and opens it", async () => {
+    await folded(bar({ closed: { size: 36, collapsed: true }, open: 300 }, 36));
+    expect(latest.getChild("bar")).toMatchObject({
+      size: 36,
+      contentSize: 300,
+    });
+    // Home is where defaultSize lands, the stop itself: a toggle still opens.
+    act(() => latest.toggle("bar", "closed"));
+    expect(latest.getChild("bar")).toMatchObject({
+      stop: "open",
+      size: 300,
+      contentSize: 300,
+    });
+  });
+
+  it("fits content to a folded toolbar that isn't marked collapsed", async () => {
+    await folded(bar({ closed: 36, open: 300 }));
+    expect(latest.getChild("bar")).toMatchObject({ size: 36, contentSize: 36 });
+  });
+
+  it("doesn't lay content out at a maximised stop it hasn't been to", async () => {
+    await folded(
+      bar({
+        closed: { size: 36, collapsed: true },
+        open: 300,
+        full: { size: "100%", onlyByName: true },
+      }),
+    );
+    expect(latest.getChild("bar")?.contentSize).toBe(300);
+    act(() => latest.toggle("bar", "closed"));
+    expect(latest.getChild("bar")?.stop).toBe("open");
+  });
+
+  it("opens past home to a larger stop when it starts where defaultSize lands", async () => {
+    render(
+      <Group
+        layout={row(
+          { id: "a", defaultSize: 100, stops: { small: 100, large: 300 } },
+          { id: "b" },
+        )}
+        transition={false}
+      />,
+    );
+    await report({ a: 100, b: 900 });
+    expect(latest.getChild("a")?.stop).toBe("small");
+    act(() => latest.toggle("a", "small"));
+    expect(latest.getChild("a")?.stop).toBe("large");
+    act(() => latest.toggle("a", "small"));
+    act(() => latest.toggle("a", "small"));
+    expect(latest.getChild("a")?.stop).toBe("large");
+  });
+
+  it("keeps a locked rail's content at its open size through others' drags", async () => {
+    render(
+      <Group
+        layout={row(
+          {
+            id: "bar",
+            locked: true,
+            defaultStop: "closed",
+            stops: { closed: { size: 36, collapsed: true }, open: 300 },
+          },
+          { id: "a", minSize: 100 },
+          { id: "b", minSize: 100 },
+        )}
+      />,
+    );
+    await report({ bar: 36, a: 482, b: 482 });
+    expect(latest.getChild("bar")?.contentSize).toBe(300);
+    dragSeparator("a", "b", 50, { release: false });
+    expect(latest.getChild("bar")).toMatchObject({
+      size: 36,
+      contentSize: 300,
+    });
+  });
+
+  it("holds content leaving for a collapsed stop, not for an open point", async () => {
+    const child = {
+      id: "a",
+      defaultSize: 250,
+      stops: {
+        rail: { size: 56, collapsed: true },
+        compact: 120,
+        open: { min: 200 },
+      },
+    };
+    for (const [stop, contentSize] of [
+      ["compact", 120],
+      ["rail", 250],
+    ] as const) {
+      const { unmount } = render(<Group layout={row(child, { id: "b" })} />);
+      await report({ a: 250, b: 750 });
+      act(() => latest.setStop("a", stop));
+      expect(latest.animating).toBe(true);
+      expect(latest.getChild("a")?.contentSize).toBe(contentSize);
+      unmount();
+    }
+  });
+
+  it("goes home, where defaultSize lands, from a stop that's gone", async () => {
+    render(
+      <Group
+        layout={row(
+          { id: "a", defaultSize: 120, stops: { small: 120, wide: 400 } },
+          { id: "b" },
+        )}
+        transition={false}
+      />,
+    );
+    await report({ a: 120, b: 880 });
+    act(() =>
+      latest.restore({
+        version: 4,
+        children: {
+          a: { stop: "gone", sizes: {}, lastRange: null, lastOpen: null },
+        },
+      }),
+    );
+    expect(latest.getChild("a")).toMatchObject({ stop: "small", size: 120 });
+  });
+
+  it("lays a preset inside a range out at its own size", async () => {
+    render(
+      <Group
+        layout={row(
+          {
+            id: "a",
+            defaultSize: 700,
+            stops: { open: { min: 200, max: 800 }, half: "50%" },
+          },
+          { id: "b" },
+        )}
+        transition={false}
+      />,
+    );
+    await report({ a: 700, b: 300 });
+    act(() => latest.setStop("a", "half"));
+    expect(latest.getChild("a")).toMatchObject({ size: 500, contentSize: 500 });
+  });
+
+  it("remembers the stop chosen as the last open one, not one stepped down to", async () => {
+    const files: LayoutElementOptions = {
+      id: "files",
+      defaultSize: 240,
+      stops: {
+        closed: { size: 0, onlyByName: true },
+        rail: 48,
+        open: { min: 180 },
+      },
+      yieldTo: { open: "rail" },
+    };
+    render(<Group layout={row(files, editor, preview)} transition={false} />);
+    await report({ files: 400, editor: 400, preview: 400 });
+    await report({ files: 200, editor: 200, preview: 200 });
+    expect(latest.getChild("files")).toMatchObject({
+      stop: "rail",
+      yieldedFrom: "open",
+    });
+    act(() => latest.setStop("files", "closed"));
+    expect(latest.getSnapshot().children.files.lastOpen).toBe("open");
+    expect(latest.getChild("files")?.contentSize).toBe(240);
+  });
+});
+
 describe("useResizableLayout for crossfades", () => {
   it("exposes each element's stops in pixels once measured", async () => {
     render(<Group />);
@@ -2029,9 +2209,10 @@ describe("useResizableLayout persistence", () => {
     stop,
     sizes: { [stop]: size },
     lastRange: stop,
+    lastOpen: stop,
   });
   const layout = (files: number, editor: number, preview: number) => ({
-    version: 3,
+    version: 4,
     children: {
       files: at("open", files),
       editor: at("", editor),
@@ -2390,6 +2571,28 @@ describe("getClipProps", () => {
     expect(
       latest.getClipProps("editor", { anchor: "end" }).style,
     ).toMatchObject({ justifyContent: "flex-end" });
+  });
+
+  it("slides a child opening from 0 into an open point", async () => {
+    render(
+      <Group
+        layout={row(
+          {
+            id: "files",
+            defaultStop: "closed",
+            stops: { closed: 0, open: 240 },
+          },
+          editor,
+        )}
+      />,
+    );
+    await report({ files: 0, editor: 1000 });
+    expect(latest.getChild("files")?.stop).toBe("closed");
+    act(() => latest.setStop("files", "open"));
+    expect(latest.animating).toBe(true);
+    expect(latest.getClipProps("files", { slide: true })["data-sliding"]).toBe(
+      "",
+    );
   });
 
   it("slides the closing child, not the one taking its space", async () => {

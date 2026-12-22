@@ -512,6 +512,62 @@ describe("a cell spanning a track that closes", () => {
   });
 });
 
+describe("a cell spanning an open point and a collapsed rail", () => {
+  /**
+   *   +------+-------------+
+   *   |      |    wide     |
+   *   | main +------+------+
+   *   |      |  a   |  b   |
+   *   +------+------+------+
+   * `fixed` is a 120px point, open; `rail` is collapsed at 36, its content
+   * laid out at 300.
+   */
+  const layout = {
+    id: "grid",
+    columns: [
+      { id: "side" },
+      { id: "fixed", defaultStop: "only", stops: { only: 120 } },
+      {
+        id: "rail",
+        defaultStop: "closed",
+        stops: { closed: { size: 36, collapsed: true }, open: 300 },
+      },
+    ],
+    rows: [{ id: "top" }, { id: "bottom" }],
+    children: [
+      { id: "main", column: "side", row: "top", rowSpan: 2 },
+      { id: "wide", column: "fixed", columnSpan: 2, row: "top" },
+      { id: "a", column: "fixed", row: "bottom" },
+      { id: "b", column: "rail", row: "bottom" },
+    ],
+  } as const satisfies LayoutGridOptions;
+
+  function Grid() {
+    const grid = useResizableLayout({ layout, elastic: false });
+    return (
+      <div data-testid="grid" {...grid.getGroupProps("grid")}>
+        {(["main", "wide", "a", "b"] as const).map((id) => (
+          <div key={id} data-testid={id} {...grid.getElementProps(id)} />
+        ))}
+      </div>
+    );
+  }
+
+  it("lays the cell out as drawn, as it would beside a range", async () => {
+    render(<Grid />);
+    template = { columns: "444px 0px 120px 0px 36px", rows: "300px 0px 300px" };
+    await act(async () => {
+      observer.resize(screen.getByTestId("grid"), { width: 600, height: 600 });
+    });
+    const contentWidth = (id: string) =>
+      style(id).getPropertyValue("--resizable-content-width");
+    // One of its tracks is open: what they show, not 120 + 300.
+    expect(contentWidth("wide")).toBe("initial");
+    // The rail's own cell keeps its open size.
+    expect(contentWidth("b")).toBe("300px");
+  });
+});
+
 describe("a grid line's segments", () => {
   /**
    * Line a|b has a segment beside x|y and another beside p|q (m spans it

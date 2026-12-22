@@ -47,11 +47,12 @@ import {
   checkStop,
   enterTarget,
   findStop,
+  isOpenStop,
   isRangeStop,
   land,
   reach,
   reachedStop,
-  toggleBack,
+  toggleTarget,
   within,
 } from "../foundation/stops.js";
 import {
@@ -158,8 +159,8 @@ function commitItems(
  * they're shown: a `"last"` fill keeps only what nothing else (but a
  * locked child) can take.
  * Each child's entry records its stop, its size as that stop's remembered
- * size if it's a range, the last range it was in (where a toggle goes
- * back to), and the stop it came from (`from`).
+ * size if it's a range, the last range and the last open stop it was in
+ * (where a toggle goes back to), and the stop it came from (`from`).
  */
 function writeItems(
   state: LayoutState,
@@ -209,6 +210,11 @@ function writeItems(
         : before !== stop && isRangeStop(node, before)
           ? before
           : (previous?.lastRange ?? null),
+      lastOpen: isOpenStop(node, stop)
+        ? stop
+        : before !== stop && isOpenStop(node, before)
+          ? before
+          : (previous?.lastOpen ?? null),
     };
     if (stepped && isRangeStop(node, item.stop)) {
       entry = { ...entry, sizes: { ...entry.sizes, [item.stop]: item.size } };
@@ -227,6 +233,7 @@ function placeAt(node: ChildNode, stop: string, size: number): ChildPlace {
     stop,
     sizes: inRange ? { [stop]: size } : {},
     lastRange: inRange ? stop : null,
+    lastOpen: isOpenStop(node, stop) ? stop : null,
   };
 }
 
@@ -1501,7 +1508,7 @@ function keepingSizes(
 /**
  * Moves a node to the stop called `stop` (a point, or a range at its
  * remembered size); its siblings make room. With `toggle`, a node already
- * there goes back (see `toggleBack`; else its home stop). Throws
+ * there goes back (see `toggleTarget`). Throws
  * for an unknown stop.
  */
 export function setChildStop(
@@ -1879,7 +1886,7 @@ function toStop(state: LayoutState, stop: string, toggle: boolean) {
 /**
  * Where moving `node` to `stop` puts it: a point, or a range at the size it
  * last had there. With `toggle`, a node already there goes back (see
- * `toggleBack`; else its home stop). `item` itself if there's nowhere to go.
+ * `toggleTarget`). `item` itself if there's nowhere to go.
  */
 function stopTarget(
   state: LayoutState,
@@ -1893,9 +1900,15 @@ function stopTarget(
   if (item.stop === stop) {
     if (!toggle) return item;
     const place = own(state.places, node.id);
-    target =
-      toggleBack(item.track, stop, place?.from, place?.lastRange ?? null) ??
-      homeStop(state, node, group);
+    const back = toggleTarget(
+      item.track,
+      stop,
+      place?.from,
+      place?.lastOpen ?? null,
+      homeStop(state, node, group),
+    );
+    if (back === null) return item;
+    target = back;
   }
   const found = findStop(item.track, target);
   if (!found) return item;

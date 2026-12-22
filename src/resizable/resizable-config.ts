@@ -213,7 +213,8 @@ export interface ResizableState {
    * The content as it was when the change in progress began: reflowing
    * once (`reflow: "once"`), held at that through a drag, and through an
    * animated change at the larger of that and where it's going; and any
-   * dimension an animated change takes to a point leaves at that size (see
+   * dimension an animated change takes to a collapsed stop leaves at that
+   * size (see
    * `getResizableContentRendering`). Unused once it's over.
    */
   readonly heldContent: Readonly<Record<Dimension, HeldContent | null>> | null;
@@ -221,7 +222,7 @@ export interface ResizableState {
 
 /** The part of the state worth saving between sessions. */
 export interface ResizableSnapshot {
-  readonly version: 2;
+  readonly version: 3;
   readonly width?: DimensionState;
   readonly height?: DimensionState;
   readonly position?: PositionState;

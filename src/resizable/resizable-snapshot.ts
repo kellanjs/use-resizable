@@ -17,7 +17,7 @@ import {
 
 export function toSnapshot(state: ResizableState): ResizableSnapshot {
   return {
-    version: 2,
+    version: 3,
     ...(state.width && { width: state.width }),
     ...(state.height && { height: state.height }),
     ...(state.position && { position: state.position }),
@@ -101,7 +101,7 @@ export function isResizableSnapshot(
   if (typeof value !== "object" || value === null) return false;
   const { version, width, height, position } = value as Record<string, unknown>;
   return (
-    version === 2 &&
+    version === 3 &&
     (width === undefined || isDimensionState(width)) &&
     (height === undefined || isDimensionState(height)) &&
     (position === undefined || isPositionState(position))

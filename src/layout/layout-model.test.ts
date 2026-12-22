@@ -537,6 +537,48 @@ describe("refusing overflow", () => {
     expect(sizes(resetToDefaults(narrow)).b).toBe(300);
   });
 
+  it("lays a collapsed group's content out at the size it reopens at", () => {
+    const options = (minSize: number, locked = false): LayoutOptions => ({
+      layout: {
+        id: "root",
+        direction: "row",
+        children: [
+          {
+            id: "pair",
+            direction: "row",
+            locked,
+            defaultSize: 100,
+            stops: {
+              rail: { size: 36, collapsed: true },
+              open: { min: 100, max: 600 },
+            },
+            children: [{ id: "x", minSize }],
+          },
+          { id: "b", minSize: 100 },
+          { id: "c", minSize: 100 },
+        ],
+      },
+      elastic: false,
+    });
+    const pair = (state: LayoutState) =>
+      getLayoutRendering(state).nodes.get("pair");
+    for (const locked of [false, true]) {
+      const railed = reconfigure(
+        setChildStop(create(options(100), 1000), "pair", "rail"),
+        options(450, locked),
+      );
+      // Its child needs 450 now: the open range starts there.
+      expect(pair(railed)).toMatchObject({ size: 36, contentSize: 450 });
+      const dragged = moveDrag(
+        startDrag(railed, [{ before: "b", after: "c" }]),
+        50,
+        0,
+      );
+      expect(pair(dragged)).toMatchObject({ size: 36, contentSize: 450 });
+      expect(pair(setChildStop(railed, "pair", "open"))?.size).toBe(450);
+    }
+  });
+
   it("counts a nested group's minimums", () => {
     const state = create(
       {
@@ -1349,9 +1391,10 @@ describe("before measurement", () => {
       stop,
       sizes: { [stop]: size },
       lastRange: stop,
+      lastOpen: stop,
     });
     const restored = restoreSnapshot(unmeasured, {
-      version: 3,
+      version: 4,
       children: {
         files: at("open", 300),
         editor: at("", 500),
@@ -1691,6 +1734,7 @@ describe("dragging a separator", () => {
       stop: "open",
       sizes: { open: 300 },
       lastRange: "open",
+      lastOpen: "open",
     });
   });
 
@@ -1881,6 +1925,7 @@ describe("dragging a separator", () => {
       stop: "closed",
       sizes: { open: 240 },
       lastRange: "open",
+      lastOpen: "open",
       from: "open",
     });
   });
@@ -3423,6 +3468,7 @@ describe("snapshots", () => {
       stop: "closed",
       sizes: { open: 300 },
       lastRange: "open",
+      lastOpen: "open",
       from: "open",
     });
     const restored = restoreSnapshot(create(), snapshot);
@@ -3431,9 +3477,14 @@ describe("snapshots", () => {
   });
 
   it("counts where a toggle goes back to as part of the snapshot", () => {
-    const entry = { stop: "closed", sizes: { open: 300 }, lastRange: "open" };
+    const entry = {
+      stop: "closed",
+      sizes: { open: 300 },
+      lastRange: "open",
+      lastOpen: "open",
+    };
     const withFrom = (from?: string) => ({
-      version: 3 as const,
+      version: 4 as const,
       children: { a: from ? { ...entry, from } : entry },
     });
     expect(snapshotsEqual(withFrom("open"), withFrom("open"))).toBe(true);
@@ -3441,17 +3492,54 @@ describe("snapshots", () => {
     expect(snapshotsEqual(withFrom(), withFrom("open"))).toBe(false);
   });
 
-  const element = (entry: unknown) => ({ version: 3, children: { a: entry } });
+  const element = (entry: unknown) => ({ version: 4, children: { a: entry } });
   it.each([
-    [{ version: 3, children: {} }, true],
-    [element({ stop: "open", sizes: { open: 10 }, lastRange: "open" }), true],
-    [element({ stop: "", sizes: {}, lastRange: null }), true],
+    [{ version: 4, children: {} }, true],
+    [{ version: 4, children: [] }, false],
+    [element({ stop: "a", sizes: [], lastRange: null, lastOpen: null }), false],
+    // Before open stops, a place had no last open stop.
+    [{ version: 3, children: {} }, false],
+    [element({ stop: "open", sizes: {}, lastRange: "open" }), false],
+    [
+      element({
+        stop: "open",
+        sizes: { open: 10 },
+        lastRange: "open",
+        lastOpen: "open",
+      }),
+      true,
+    ],
+    [element({ stop: "", sizes: {}, lastRange: null, lastOpen: null }), true],
     [{ version: 1, children: {} }, false],
-    [element({ stop: null, sizes: {}, lastRange: null }), false],
-    [element({ stop: "a", sizes: { a: -1 }, lastRange: null }), false],
-    [element({ stop: "a", sizes: {}, lastRange: 3 }), false],
-    [element({ stop: "a", sizes: {}, lastRange: null, from: "b" }), true],
-    [element({ stop: "a", sizes: {}, lastRange: null, from: 3 }), false],
+    [
+      element({ stop: null, sizes: {}, lastRange: null, lastOpen: null }),
+      false,
+    ],
+    [
+      element({ stop: "a", sizes: { a: -1 }, lastRange: null, lastOpen: null }),
+      false,
+    ],
+    [element({ stop: "a", sizes: {}, lastRange: 3, lastOpen: 3 }), false],
+    [
+      element({
+        stop: "a",
+        sizes: {},
+        lastRange: null,
+        lastOpen: null,
+        from: "b",
+      }),
+      true,
+    ],
+    [
+      element({
+        stop: "a",
+        sizes: {},
+        lastRange: null,
+        lastOpen: null,
+        from: 3,
+      }),
+      false,
+    ],
     [null, false],
   ])("validates %j", (value, valid) => {
     expect(isLayoutSnapshot(value)).toBe(valid);
@@ -3639,11 +3727,16 @@ describe("a child that takes the space", () => {
 
   it("reopens one when a restored layout has them all at points", () => {
     const saved = {
-      version: 3 as const,
+      version: 4 as const,
       children: Object.fromEntries(
         ["a", "b", "c"].map((id) => [
           id,
-          { stop: "strip", sizes: { open: 300 }, lastRange: "open" },
+          {
+            stop: "strip",
+            sizes: { open: 300 },
+            lastRange: "open",
+            lastOpen: "open",
+          },
         ]),
       ),
     };

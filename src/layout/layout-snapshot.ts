@@ -12,7 +12,7 @@ import {
 import { withPlaces } from "./layout-model.js";
 
 export function toSnapshot(state: LayoutState): LayoutSnapshot {
-  return { version: 3, children: state.places };
+  return { version: 4, children: state.places };
 }
 
 export function restoreSnapshot(
@@ -41,6 +41,7 @@ export function snapshotsEqual(a: LayoutSnapshot, b: LayoutSnapshot): boolean {
     return (
       left.stop === right.stop &&
       left.lastRange === right.lastRange &&
+      left.lastOpen === right.lastOpen &&
       left.from === right.from &&
       [...names].every((name) => {
         const was = own(left.sizes, name);
@@ -59,18 +60,28 @@ export function snapshotsEqual(a: LayoutSnapshot, b: LayoutSnapshot): boolean {
 export function isLayoutSnapshot(value: unknown): value is LayoutSnapshot {
   if (typeof value !== "object" || value === null) return false;
   const { version, children } = value as Record<string, unknown>;
-  if (version !== 3 || typeof children !== "object" || children === null) {
+  if (
+    version !== 4 ||
+    typeof children !== "object" ||
+    children === null ||
+    Array.isArray(children)
+  ) {
     return false;
   }
   return Object.values(children).every((entry: unknown) => {
     if (typeof entry !== "object" || entry === null) return false;
-    const { stop, sizes, lastRange, from } = entry as Record<string, unknown>;
+    const { stop, sizes, lastRange, lastOpen, from } = entry as Record<
+      string,
+      unknown
+    >;
     return (
       typeof stop === "string" &&
       (lastRange === null || typeof lastRange === "string") &&
+      (lastOpen === null || typeof lastOpen === "string") &&
       (from === undefined || typeof from === "string") &&
       typeof sizes === "object" &&
       sizes !== null &&
+      !Array.isArray(sizes) &&
       Object.values(sizes).every(
         (size) =>
           typeof size === "number" && Number.isFinite(size) && size >= 0,

@@ -95,11 +95,21 @@ export interface ChildPlace {
   readonly stop: string;
   /** The size it last had in each range stop, along its group's axis. */
   readonly sizes: Readonly<Record<string, number>>;
-  /** The last range stop it was in, which `toggle` returns to. */
+  /**
+   * The last range stop it was in: of the ranges with no maximum, the one
+   * that takes what's left when one must (see `keepOneTakingSpace`).
+   */
   readonly lastRange: string | null;
   /**
+   * The last open stop it was in (see `isOpenStop`): what its content is
+   * laid out at while it's collapsed, and where `toggle` returns to. A stop
+   * it was stepped down to (`yieldTo`) doesn't count: what's recorded is
+   * the stop it was put in.
+   */
+  readonly lastOpen: string | null;
+  /**
    * The stop it was in before its latest committed change of stop (not the
-   * ones a drag passed through), for `toggle` (see `toggleBack`).
+   * ones a drag passed through), for `toggle` (see `toggleTarget`).
    */
   readonly from?: string;
 }
@@ -229,7 +239,8 @@ export interface LayoutState {
    * Each child's content as it was when the change in progress began:
    * reflowing once (`reflow: "once"`), held at that through a drag, and
    * through an animated change at the larger of that and where it's going;
-   * any child an animated change takes to a point leaves at that size; and
+   * any child an animated change takes to a collapsed stop leaves at that
+   * size; and
    * one an interrupting change carries on carries on at it (see
    * `getLayoutContentRendering`). Unused once it's over.
    */
@@ -257,7 +268,7 @@ export interface LayoutState {
 
 /** The part of the state worth saving between sessions. */
 export interface LayoutSnapshot {
-  readonly version: 3;
+  readonly version: 4;
   readonly children: Readonly<Record<string, ChildPlace>>;
 }
 

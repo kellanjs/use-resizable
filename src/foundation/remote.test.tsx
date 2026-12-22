@@ -118,8 +118,8 @@ describe("remotes: attaching", () => {
   it("attaches after persisted state is loaded", () => {
     const { storage } = memoryStorage({
       sidebar: {
-        version: 2,
-        width: { stop: "closed", sizes: {}, lastRange: "open" },
+        version: 3,
+        width: { stop: "closed", sizes: {}, lastOpen: "open" },
       },
     });
     const remote = createResizableRemote<typeof sidebarOptions>();

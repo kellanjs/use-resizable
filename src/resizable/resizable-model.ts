@@ -60,7 +60,7 @@ import {
   ZERO,
   checkStop,
   findStop,
-  isRangeStop,
+  isOpenStop,
   land,
   reach,
   reachedStop,
@@ -80,6 +80,7 @@ import {
   type DimensionState,
   applyKey,
   initialDimension,
+  knownToggle,
   moveTo,
   renderDimension,
   sameDimensionState,
@@ -497,6 +498,7 @@ function followWidth(
     contentSize: width.contentSize === null ? null : scale(width.contentSize),
     stop: width.stop,
     contentStop: width.contentStop,
+    home: width.home,
     track:
       width.track &&
       width.track.map((stop) => ({
@@ -648,7 +650,7 @@ const contentRenderings = new WeakMap<ResizableState, ResizableRendering>();
 /**
  * What the element shows, with its content as it's laid out. Usually the
  * same as `getResizableRendering`; but while an animated change takes a
- * dimension to a point, its content leaves at the size it had when the
+ * dimension to a collapsed stop, its content leaves at the size it had when the
  * change began; an animated change that interrupted another carries its
  * content on at the size it was laid out at; and reflowing once (`reflow:
  * "once"`), the content keeps the size and stop it had through a drag, and
@@ -671,11 +673,14 @@ export function getResizableContentRendering(
     const how = (dimension: Dimension, stop: string | null) => ({
       holding,
       dragging: state.drag !== null,
+      // Moving to a collapsed stop: not resting at one while another
+      // dimension changes.
       departing:
         mayDepart(state) &&
         stop !== null &&
+        state.fromStops?.[dimension] !== stop &&
         !!state.config[dimension] &&
-        !isRangeStop(state.config[dimension], stop),
+        !isOpenStop(state.config[dimension], stop),
       continuing:
         mayDepart(state) &&
         holdsWhileAnimating(true, state.fromStops?.[dimension], stop),
@@ -1255,6 +1260,11 @@ export function cancelDrag(state: ResizableState): ResizableState {
   return state.drag ? { ...state, drag: null, animate: "drag" } : state;
 }
 
+/** `state` with any drag in progress dropped. */
+function withoutDrag(state: ResizableState): ResizableState {
+  return state.drag ? { ...state, drag: null } : state;
+}
+
 /**
  * Asks for a size, which lands like a drag would (on the nearest stop if it's
  * in a gap). Inside a range it's kept as given, so a `%` stays relative.
@@ -1281,6 +1291,10 @@ export function setSize(
   const rendering = dimensionRenderingOf(state, dimension);
   if (!config || !current || !rendering || rendering.stop === null)
     return state;
+  // It lands from where a drag it interrupts shows it, but leaves the stop
+  // it rested in, not one the drag was passing through.
+  const resting =
+    dimensionRenderingOf(withoutDrag(state), dimension)?.stop ?? null;
 
   let next: DimensionState;
   if (!context) {
@@ -1297,7 +1311,7 @@ export function setSize(
     next = moveTo(
       config,
       current,
-      rendering.stop,
+      resting,
       landed.stop,
       landed.size === requested ? size : px(landed.size),
     );
@@ -1364,20 +1378,69 @@ export function setStop(
     dimensions.every(
       (dimension) => dimensionRenderingOf(state, dimension)?.stop === stop,
     );
-  let next = state;
+  // A drag it interrupts is dropped: a dimension leaves the stop it rested
+  // in, not one the drag was passing through.
+  const committed = withoutDrag(state);
+  let next = committed;
+  let goes = false;
   for (const dimension of dimensions) {
     const config = state.config[dimension];
     const current = next[dimension];
-    const rendering = dimensionRenderingOf(next, dimension);
+    const rendering = dimensionRenderingOf(state, dimension);
+    const resting = dimensionRenderingOf(committed, dimension)?.stop ?? null;
     if (!config || !current || !rendering) continue;
     if (!back && rendering.stop === stop) continue;
+    // Dragged to where it toggles back from, it came from where it rested.
+    const there =
+      back && resting !== stop
+        ? moveTo(config, current, resting, stop)
+        : current;
     const moved = back
-      ? toggleStop(config, current, rendering.stop, stop, rendering.track)
-      : moveTo(config, current, rendering.stop, stop);
+      ? toggleStop(
+          config,
+          there,
+          rendering.stop,
+          stop,
+          rendering.track,
+          rendering.home,
+        )
+      : moveTo(config, current, resting, stop);
+    // Nowhere to go back to: a drag goes on.
+    if (back && moved === there) continue;
+    goes = true;
     if (sameDimensionState(moved, current)) continue;
     next = { ...next, [dimension]: moved };
   }
-  return next === state ? state : { ...next, drag: null, animate: "stop" };
+  return next === committed && !(goes && state.drag)
+    ? state
+    : { ...next, animate: "stop" };
+}
+
+/**
+ * Whether `setStop` can toggle `stop` now: always once measured; before,
+ * only if every dimension is known to be in a stop (the one it leaves is
+ * remembered), and where they go doesn't depend on the sizes: to `stop`,
+ * if one is elsewhere, or a certain way back (see `knownToggle`).
+ */
+export function togglesNow(
+  state: ResizableState,
+  dimensions: readonly Dimension[],
+  stop: string,
+): boolean {
+  if (state.container) return true;
+  const known = dimensions.map((dimension) => {
+    const config = state.config[dimension];
+    const current = state[dimension];
+    const at = config?.stops.find(({ name }) => name === current?.stop);
+    return config && current && at ? { config, current, at: at.name } : null;
+  });
+  return (
+    known.every((entry) => entry !== null) &&
+    (known.some((entry) => entry.at !== stop) ||
+      known.every(
+        (entry) => knownToggle(entry.config, entry.current, stop) !== null,
+      ))
+  );
 }
 
 /**

@@ -49,10 +49,10 @@ export interface ResizableLayoutChild<
   stops: Readonly<Record<Stop, ResolvedStop>> | null;
   /**
    * The size to lay content out at, so it doesn't squeeze while the child is
-   * small: its size while it's in a range, as drawn (smaller than `size` in
-   * a group past its space), and at a point (a rail, or 0)
-   * the size of the range it would go back to, though while an animated
-   * change takes it there, the size it had when the change began, so its
+   * small: its size at an open stop, as drawn (smaller than `size` in a
+   * group past its space), and at a collapsed one (a rail, or 0: see
+   * `collapsed`) the size of the open stop it would go back to, though while
+   * an animated change takes it there, the size it had when the change began, so its
    * content leaves as it was; with `reflow: "once"`, the held size while a
    * drag or an animated change holds the content.
    * `getContentProps(id)` lays content out at it (through
@@ -65,7 +65,8 @@ export interface ResizableLayoutChild<
    * The stop whose content to show, for content that changes with the stop
    * (an icon rail, say): the stop itself, or at a point at 0, which shows
    * nothing, the stop it came from, so the content leaves with it (and if
-   * that isn't known, the one a toggle would go back to).
+   * that isn't known, the open stop its content belongs to: see
+   * `contentSize`).
    * With `reflow: "once"`, the stop it had while a drag holds the content.
    */
   contentStop: Stop | null;

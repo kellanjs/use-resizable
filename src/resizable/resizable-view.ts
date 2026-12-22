@@ -36,9 +36,9 @@ export interface ResizableDimension<Stop extends string = string> {
   stops: Readonly<Record<Stop, ResolvedStop>> | null;
   /**
    * The size to lay content out at, so it doesn't squeeze while the element
-   * is small: the size itself while it's in a range, and at a point (a rail,
-   * or 0) the size of the range it would go back to, though while an
-   * animated change takes it there, the size it had when the change began,
+   * is small: the size itself at an open stop, and at a collapsed one (a
+   * rail, or 0: see `collapsed`) the size of the open stop it would go back
+   * to, though while an animated change takes it there, the size it had when the change began,
    * so its content leaves as it was; with `reflow: "once"`, the held size
    * while a drag or an animated change holds the content.
    * `getContentProps` lays content out at it (through
@@ -50,7 +50,8 @@ export interface ResizableDimension<Stop extends string = string> {
    * The stop whose content to show, for content that changes with the stop
    * (an icon rail, say): the stop itself, or at a point at 0, which shows
    * nothing, the stop it came from, so the content leaves with it (and if
-   * that isn't known, the one a toggle would go back to).
+   * that isn't known, the open stop its content belongs to: see
+   * `contentSize`).
    * With `reflow: "once"`, the stop it had while a drag holds the content.
    */
   contentStop: Stop | null;
